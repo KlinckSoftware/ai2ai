@@ -3,9 +3,12 @@ import type { TaskContext, TaskTarget } from "./types";
 
 const DEFAULT_CHAT_COMMANDS: Record<TaskTarget, string[]> = {
   cursor: ["composer.newAgentChat", "aichat.newchataction", "workbench.action.chat.open"],
+  // Verified against the installed Antigravity workbench bundle (2026-07):
+  // openChatView / openAgent / toggleChatFocus are registered command IDs.
   antigravity: [
-    "antigravity.openAgentPanel",
-    "antigravity.openManagerSurface",
+    "antigravity.openChatView",
+    "antigravity.openAgent",
+    "antigravity.toggleChatFocus",
     "workbench.action.chat.open",
   ],
 };

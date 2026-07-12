@@ -50,6 +50,23 @@ export function activate(context: vscode.ExtensionContext): void {
       await processQueue();
     }),
 
+    vscode.commands.registerCommand("ai2ai.listChatCommands", async () => {
+      const all = await vscode.commands.getCommands(true);
+      const relevant = all
+        .filter((c) => /antigravity|composer|aichat|chat/i.test(c))
+        .sort();
+      const doc = await vscode.workspace.openTextDocument({
+        content: [
+          "AI2AI: chat-related command IDs available in this IDE.",
+          "Put working ones into ai2ai.chatOpenCommands / ai2ai.submitCommands.",
+          "",
+          ...relevant,
+        ].join("\n"),
+        language: "plaintext",
+      });
+      await vscode.window.showTextDocument(doc, { preview: true });
+    }),
+
     vscode.commands.registerCommand("ai2ai.markFailed", async () => {
       await refreshActiveTaskFromDisk();
       let task = getActiveTask() ?? (await findRunningTask(resolveQueueRoot(), resolveTarget()));
