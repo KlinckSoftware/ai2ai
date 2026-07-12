@@ -3,13 +3,13 @@ import type { TaskContext, TaskTarget } from "./types";
 
 const DEFAULT_CHAT_COMMANDS: Record<TaskTarget, string[]> = {
   cursor: ["composer.newAgentChat", "aichat.newchataction", "workbench.action.chat.open"],
-  // Verified against the installed Antigravity workbench bundle (2026-07):
-  // openChatView / openAgent / toggleChatFocus are registered command IDs.
+  // Verified live via "AI2AI: List Chat Commands" on Antigravity 1.107.0.
   antigravity: [
-    "antigravity.openChatView",
+    "antigravity.startNewConversation",
     "antigravity.openAgent",
+    "antigravity.agentSidePanel.open",
+    "antigravity.agentSidePanel.focus",
     "antigravity.toggleChatFocus",
-    "workbench.action.chat.open",
   ],
 };
 
@@ -71,6 +71,19 @@ export async function injectPrompt(
   // even when every chat command fails.
   const previousClipboard = await vscode.env.clipboard.readText();
   await vscode.env.clipboard.writeText(body);
+
+  // Antigravity exposes a direct prompt-delivery command — try it before the
+  // open-chat-then-paste dance. Clipboard copy above stays as the backup.
+  if (target === "antigravity") {
+    try {
+      await vscode.commands.executeCommand("antigravity.sendPromptToAgentPanel", body);
+      result.chatOpened = true;
+      result.pasted = true;
+      return result;
+    } catch {
+      // Command missing or signature mismatch — fall back to open + paste
+    }
+  }
 
   const overrides = config.get<string[]>("chatOpenCommands", []);
   const chatCommands = overrides.length > 0 ? overrides : DEFAULT_CHAT_COMMANDS[target];
