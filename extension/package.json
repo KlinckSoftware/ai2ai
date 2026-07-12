@@ -27,6 +27,10 @@
       {
         "command": "ai2ai.processNow",
         "title": "AI2AI: Process Queue Now"
+      },
+      {
+        "command": "ai2ai.listChatCommands",
+        "title": "AI2AI: List Chat Commands (diagnostic)"
       }
     ],
     "configuration": {
