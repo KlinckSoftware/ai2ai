@@ -76,9 +76,12 @@ export async function injectPrompt(
   // open-chat-then-paste dance. Clipboard copy above stays as the backup.
   if (target === "antigravity") {
     try {
+      // Confirmed on 1.107.0: this delivers AND submits the prompt (the IDE
+      // asks the user to allow the command once).
       await vscode.commands.executeCommand("antigravity.sendPromptToAgentPanel", body);
       result.chatOpened = true;
       result.pasted = true;
+      result.submitted = true;
       return result;
     } catch {
       // Command missing or signature mismatch — fall back to open + paste
