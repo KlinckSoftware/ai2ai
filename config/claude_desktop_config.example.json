@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "ai2ai": {
+      "command": "node",
+      "args": [
+        "C:\\path\\to\\ai2ai\\bridge\\dist\\index.js"
+      ]
+    }
+  }
+}

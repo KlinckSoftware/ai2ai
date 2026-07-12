@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ai2ai.local/schemas/task.v1.json",
+  "title": "AI2AI Task",
+  "type": "object",
+  "required": ["id", "target", "prompt", "mode", "priority", "status", "createdAt", "updatedAt"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid" },
+    "target": { "type": "string", "enum": ["cursor", "antigravity"] },
+    "workspace": { "type": "string" },
+    "prompt": { "type": "string", "minLength": 1 },
+    "context": {
+      "type": "object",
+      "properties": {
+        "files": { "type": "array", "items": { "type": "string" } },
+        "branch": { "type": "string" },
+        "notes": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "mode": { "type": "string", "enum": ["agent", "ask", "plan"], "default": "agent" },
+    "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal" },
+    "replyTo": { "type": "string" },
+    "status": {
+      "type": "string",
+      "enum": ["queued", "running", "done", "failed", "cancelled"]
+    },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "claimedAt": { "type": "string", "format": "date-time" },
+    "result": {
+      "type": "object",
+      "required": ["summary", "completedAt"],
+      "properties": {
+        "summary": { "type": "string" },
+        "error": { "type": "string" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  },
+  "additionalProperties": false
+}
