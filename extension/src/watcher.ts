@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { injectPrompt } from "./inject";
+import { injectPrompt, type InjectResult } from "./inject";
 import {
   claimTask,
   findRunningTask,
@@ -86,7 +86,7 @@ async function resumeOrProcess(): Promise<void> {
       running.context,
       config.get<boolean>("autoSubmit", false)
     );
-    await showTaskNotification(running, result.chatOpened && result.pasted);
+    await showTaskNotification(running, result);
   } else {
     const action = await vscode.window.showInformationMessage(
       `AI2AI: task ${running.id.slice(0, 8)} is still running.`,
@@ -102,7 +102,7 @@ async function resumeOrProcess(): Promise<void> {
         running.context,
         config.get<boolean>("autoSubmit", false)
       );
-      await showTaskNotification(running, result.chatOpened && result.pasted);
+      await showTaskNotification(running, result);
     } else if (action === "Mark Complete") {
       await vscode.commands.executeCommand("ai2ai.markComplete");
     } else if (action === "Mark Failed") {
@@ -160,7 +160,7 @@ export async function processQueue(): Promise<void> {
       config.get<boolean>("autoSubmit", false)
     );
 
-    await showTaskNotification(claimed, result.chatOpened && result.pasted);
+    await showTaskNotification(claimed, result);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     void vscode.window.showErrorMessage(`AI2AI failed to process task: ${message}`);
@@ -169,10 +169,13 @@ export async function processQueue(): Promise<void> {
   }
 }
 
-async function showTaskNotification(task: Task, injected: boolean): Promise<void> {
-  const message = injected
-    ? `AI2AI task ready (${task.id.slice(0, 8)}). Click Send in agent chat, then mark complete.`
-    : `AI2AI task ${task.id.slice(0, 8)}: prompt copied to clipboard — open agent chat, paste (Ctrl+V) and Send, then mark complete.`;
+async function showTaskNotification(task: Task, inject: InjectResult): Promise<void> {
+  const id = task.id.slice(0, 8);
+  const message = inject.submitted
+    ? `AI2AI task ${id} sent to the agent. Mark complete when it finishes.`
+    : inject.chatOpened && inject.pasted
+      ? `AI2AI task ready (${id}). Click Send in agent chat, then mark complete.`
+      : `AI2AI task ${id}: prompt copied to clipboard — open agent chat, paste (Ctrl+V) and Send, then mark complete.`;
 
   const action = await vscode.window.showInformationMessage(
     message,

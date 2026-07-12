@@ -83,14 +83,20 @@ cursor --extensionDevelopmentPath "C:\path\to\ai2ai\extension"
 
 Both can run simultaneously on the same machine. Each watches its own inbox folder, and each instance only touches `running/` tasks that match its own target.
 
-Chat injection tries these command IDs in order (override with `ai2ai.chatOpenCommands`):
+**Antigravity gets fully automatic delivery**: the extension calls
+`antigravity.sendPromptToAgentPanel`, which delivers **and submits** the prompt
+(verified on 1.107.0 — the IDE asks you to allow the command once). No manual
+Send needed; only Mark Complete remains manual.
+
+If direct delivery fails, injection falls back to opening chat and pasting.
+Fallback command IDs, tried in order (override with `ai2ai.chatOpenCommands`):
 
 | Target | Default commands |
 |--------|-----------------|
 | `cursor` | `composer.newAgentChat`, `aichat.newchataction`, `workbench.action.chat.open` |
-| `antigravity` | `antigravity.openAgentPanel`, `antigravity.openManagerSurface`, `workbench.action.chat.open` |
+| `antigravity` | `antigravity.startNewConversation`, `antigravity.openAgent`, `antigravity.agentSidePanel.open`, `antigravity.agentSidePanel.focus`, `antigravity.toggleChatFocus` |
 
-If every command fails, the prompt stays on the clipboard and a notification tells you to paste manually — the task is never lost. `ai2ai.pasteDelayMs` (default 300) controls the delay between opening chat and pasting.
+If every command fails, the prompt stays on the clipboard and a notification tells you to paste manually — the task is never lost. `ai2ai.pasteDelayMs` (default 300) controls the delay between opening chat and pasting. The `AI2AI: List Chat Commands` command dumps every chat-related command ID available in the running IDE.
 
 ## Usage from Claude
 
