@@ -1,0 +1,92 @@
+{
+  "name": "ai2ai",
+  "displayName": "AI2AI Bridge",
+  "description": "Receive coding tasks from Claude and inject them into Cursor or Antigravity agent chat",
+  "version": "0.1.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "ai2ai.markComplete",
+        "title": "AI2AI: Mark Active Task Complete"
+      },
+      {
+        "command": "ai2ai.markFailed",
+        "title": "AI2AI: Mark Active Task Failed"
+      },
+      {
+        "command": "ai2ai.showActiveTask",
+        "title": "AI2AI: Show Active Task"
+      },
+      {
+        "command": "ai2ai.processNow",
+        "title": "AI2AI: Process Queue Now"
+      }
+    ],
+    "configuration": {
+      "title": "AI2AI",
+      "properties": {
+        "ai2ai.target": {
+          "type": "string",
+          "enum": ["cursor", "antigravity"],
+          "default": "cursor",
+          "description": "Which IDE inbox this instance watches"
+        },
+        "ai2ai.pollIntervalMs": {
+          "type": "number",
+          "default": 2000,
+          "minimum": 500,
+          "description": "How often to check for new tasks"
+        },
+        "ai2ai.autoOpenWorkspace": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the task workspace before injecting the prompt"
+        },
+        "ai2ai.autoSubmit": {
+          "type": "boolean",
+          "default": false,
+          "description": "Attempt to auto-submit the prompt after paste (experimental, off by default)"
+        },
+        "ai2ai.queueRoot": {
+          "type": "string",
+          "default": "",
+          "description": "Override queue root directory (default: ~/.ai2ai)"
+        },
+        "ai2ai.chatOpenCommands": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Override the command IDs tried (in order) to open agent chat. Empty = built-in defaults for the configured target."
+        },
+        "ai2ai.submitCommands": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Override the command IDs tried (in order) to auto-submit the pasted prompt. Empty = built-in defaults."
+        },
+        "ai2ai.pasteDelayMs": {
+          "type": "number",
+          "default": 300,
+          "minimum": 0,
+          "description": "Delay between opening agent chat and pasting the prompt"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.8.2"
+  }
+}

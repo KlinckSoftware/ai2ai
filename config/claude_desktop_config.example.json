@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "ai2ai": {
+      "command": "node",
+      "args": [
+        "C:\\Users\\Owner\\Documents\\AndroidApps\\ai2ai\\bridge\\dist\\index.js"
+      ]
+    }
+  }
+}

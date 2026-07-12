@@ -1,0 +1,6 @@
+{
+  "ai2ai.target": "cursor",
+  "ai2ai.pollIntervalMs": 2000,
+  "ai2ai.autoOpenWorkspace": true,
+  "ai2ai.autoSubmit": false
+}
