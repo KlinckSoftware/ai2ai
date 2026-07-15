@@ -157,6 +157,8 @@ Agent-mode tasks run hands-free when `ai2ai.autoComplete` is on (default):
 Antigravity prompts for approval on any agent write **outside the open workspace folder** (an `OUTSIDE_WORKSPACE` guard in its language server — no `settings.json` key disables it; only per-conversation *Turbo* mode does). So when a folder is open, the extension points the completion protocol at an **in-workspace staging folder** — `<workspace>/.ai2ai/<taskId>/` (`result.md` + `artifacts/`) — which the agent writes to without a prompt. The extension (not gated by the agent's approval system) then relocates the artifacts to `~/.ai2ai/results/<taskId>.artifacts/` and deletes the staging folder, so Claude still reads everything from `~/.ai2ai`.
 
 If no folder is open in Antigravity, it falls back to writing directly under `~/.ai2ai/results/` (which will prompt once). Caveat: if the workspace's `.gitignore` ignores `.ai2ai`, the write hits Antigravity's `GITIGNORED` approval instead — either un-ignore it or enable Turbo.
+
+The extension also sweeps orphan staging folders every ~30s: any `<workspace>/.ai2ai/<taskId>/` whose task is not active and not currently running is removed (only UUID-named folders are touched). This cleans up a folder recreated by an agent that wrote after a timeout-fail, or leftovers from a crash, so the repo doesn't accumulate stale staging dirs.
 6. Claude reads the summary via `get_task_result` and any images via `read_task_artifact`
 
 If the agent writes `FAILED: <reason>` as the first line, the task is marked failed with that reason.

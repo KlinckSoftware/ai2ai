@@ -39,9 +39,14 @@ export function artifactsDir(root: string, id: string): string {
 // extension (which is not gated by the agent's approval system) relocates the
 // output to ~/.ai2ai/results afterward.
 
+/** Base staging folder inside a workspace (holds one subfolder per task). */
+export function stagingBaseDir(workspaceRoot: string): string {
+  return path.join(workspaceRoot, ".ai2ai");
+}
+
 /** Per-task staging folder inside the workspace the agent is operating in. */
 export function stagingRoot(workspaceRoot: string, id: string): string {
-  return path.join(workspaceRoot, ".ai2ai", id);
+  return path.join(stagingBaseDir(workspaceRoot), id);
 }
 
 export function stagingResultFile(workspaceRoot: string, id: string): string {
