@@ -161,6 +161,8 @@ If no folder is open in Antigravity, it falls back to writing directly under `~/
 
 If the agent writes `FAILED: <reason>` as the first line, the task is marked failed with that reason.
 
+If no result file appears within `ai2ai.taskTimeoutMs` (default 10 min from claim; `0` disables), the extension auto-fails the stuck task and advances the queue — so a stalled agent or a closed IDE never wedges the queue. A result file already on disk (even mid-write) suppresses the timeout, so a slow-but-finishing agent isn't killed; raise the setting for genuinely long tasks.
+
 Turn `ai2ai.autoComplete` off (or dispatch with `mode` = `ask`/`plan`) to fall back to manual **AI2AI: Mark Active Task Complete**.
 
 ### Image / artifact requests
