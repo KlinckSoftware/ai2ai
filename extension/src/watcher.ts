@@ -128,10 +128,11 @@ export function startWatcher(context: vscode.ExtensionContext): void {
   );
 }
 
-/** One tick: auto-complete the active task if its result file landed, then try
- *  to claim the next queued task. */
+/** One tick: auto-complete the active task if its result file landed, fail it if
+ *  it has stalled past the timeout, then try to claim the next queued task. */
 async function poll(): Promise<void> {
   await checkActiveResult();
+  await checkActiveTimeout();
   await processQueue();
 }
 
@@ -337,6 +338,64 @@ async function checkActiveResult(): Promise<void> {
       failed
         ? `AI2AI task ${shortId} reported FAILED and was closed out.`
         : `AI2AI task ${shortId} auto-completed from the agent's result${artifactNote}.`
+    );
+  } finally {
+    completing = false;
+  }
+}
+
+/**
+ * Fail the active task if it has been running past ai2ai.taskTimeoutMs with no
+ * result file — covers a stalled agent or a closed IDE that would otherwise
+ * leave the task stuck in running/ forever. If a result file exists we defer to
+ * checkActiveResult (the agent is finishing), so we never kill a completing task.
+ */
+async function checkActiveTimeout(): Promise<void> {
+  if (completing || !activeTask || !autoCompleteEnabled() || activeTask.mode !== "agent") {
+    return;
+  }
+
+  const timeoutMs = vscode.workspace.getConfiguration("ai2ai").get<number>("taskTimeoutMs", 600000);
+  if (!timeoutMs || timeoutMs <= 0) {
+    return; // disabled
+  }
+
+  const claimedAt = activeTask.claimedAt ? Date.parse(activeTask.claimedAt) : NaN;
+  if (!Number.isFinite(claimedAt) || Date.now() - claimedAt < timeoutMs) {
+    return;
+  }
+
+  const root = resolveQueueRoot();
+  const id = activeTask.id;
+  const report = activeReport?.id === id ? activeReport : null;
+  const resultFile = report?.resultFile ?? resultPathFor(root, id);
+
+  // A result file (even mid-write) means the agent is finishing — let it complete.
+  if (await statFile(resultFile)) {
+    return;
+  }
+
+  completing = true;
+  try {
+    const task = activeTask;
+    const seconds = Math.round(timeoutMs / 1000);
+    await completeTask(
+      root,
+      task,
+      "Task timed out",
+      true,
+      `No result file after ${seconds}s — the agent stalled, never wrote the completion file, or the IDE was closed.`
+    );
+    if (report?.staged && report.workspaceRoot) {
+      await cleanupStaging(report.workspaceRoot, id);
+    }
+
+    activeTask = null;
+    activeReport = null;
+    pendingResult = null;
+
+    void vscode.window.showWarningMessage(
+      `AI2AI task ${id.slice(0, 8)} timed out after ${seconds}s and was marked failed.`
     );
   } finally {
     completing = false;

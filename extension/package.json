@@ -2,7 +2,7 @@
   "name": "ai2ai",
   "displayName": "AI2AI Bridge",
   "description": "Receive coding tasks from Claude and inject them into Cursor or Antigravity agent chat",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "local",
   "license": "MIT",
   "repository": {
@@ -67,6 +67,12 @@
           "type": "boolean",
           "default": true,
           "description": "Auto-complete agent-mode tasks by watching for the agent's result file (~/.ai2ai/results/<taskId>.result.md), so no manual 'Mark Complete' is needed"
+        },
+        "ai2ai.taskTimeoutMs": {
+          "type": "number",
+          "default": 600000,
+          "minimum": 0,
+          "description": "Auto-fail a running task if no result file appears within this many milliseconds (measured from claim). Prevents tasks getting stuck in running/ when an agent stalls or the IDE closes. Set 0 to disable."
         },
         "ai2ai.queueRoot": {
           "type": "string",
