@@ -1,6 +1,12 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { artifactsDir, resultFilePath, resultsDir } from "./paths";
+import {
+  artifactsDir,
+  resultFilePath,
+  resultsDir,
+  stagingArtifactsDir,
+  stagingRoot,
+} from "./paths";
 
 export async function ensureResultsDir(root: string): Promise<void> {
   await fs.mkdir(resultsDir(root), { recursive: true });
@@ -8,6 +14,72 @@ export async function ensureResultsDir(root: string): Promise<void> {
 
 export async function ensureArtifactsDir(root: string, id: string): Promise<void> {
   await fs.mkdir(artifactsDir(root, id), { recursive: true });
+}
+
+/** Ensure the folders the agent will write into (result file's dir + artifacts). */
+export async function ensureReportDirs(resultFile: string, artifactsFolder: string): Promise<void> {
+  await fs.mkdir(path.dirname(resultFile), { recursive: true });
+  await fs.mkdir(artifactsFolder, { recursive: true });
+}
+
+/**
+ * Move artifacts the agent wrote into the in-workspace staging folder over to
+ * ~/.ai2ai/results/<id>.artifacts so Claude reads them at stable paths. Uses
+ * copy+unlink (workspace and home may be on different drives). Returns the new
+ * absolute paths.
+ */
+export async function relocateStagedArtifacts(
+  root: string,
+  workspaceRoot: string,
+  id: string
+): Promise<string[]> {
+  const srcDir = stagingArtifactsDir(workspaceRoot, id);
+  let names: string[];
+  try {
+    names = (await fs.readdir(srcDir, { withFileTypes: true }))
+      .filter((e) => e.isFile())
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+  if (names.length === 0) {
+    return [];
+  }
+
+  const destDir = artifactsDir(root, id);
+  await fs.mkdir(destDir, { recursive: true });
+
+  const moved: string[] = [];
+  for (const name of names) {
+    const to = path.join(destDir, name);
+    try {
+      await fs.copyFile(path.join(srcDir, name), to);
+      await fs.unlink(path.join(srcDir, name));
+      moved.push(to);
+    } catch {
+      // Skip anything we can't move
+    }
+  }
+  return moved;
+}
+
+/** Remove the per-task staging folder, and the parent `.ai2ai` if now empty. */
+export async function cleanupStaging(workspaceRoot: string, id: string): Promise<void> {
+  const dir = stagingRoot(workspaceRoot, id);
+  try {
+    await fs.rm(dir, { recursive: true, force: true });
+  } catch {
+    // best effort
+  }
+  try {
+    const parent = path.dirname(dir); // <workspace>/.ai2ai
+    if ((await fs.readdir(parent)).length === 0) {
+      await fs.rmdir(parent);
+    }
+  } catch {
+    // parent not empty or gone — fine
+  }
 }
 
 /** Absolute paths of every file the agent saved into the task's artifacts folder. */
@@ -50,12 +122,21 @@ export function resultDirective(resultFile: string, artifactsFolder: string): st
 }
 
 export async function statResultFile(root: string, id: string): Promise<ResultFileStat | null> {
+  return statFile(resultFilePath(root, id));
+}
+
+export async function statFile(p: string): Promise<ResultFileStat | null> {
   try {
-    const s = await fs.stat(resultFilePath(root, id));
-    if (!s.isFile()) {
-      return null;
-    }
-    return { size: s.size, mtimeMs: s.mtimeMs };
+    const s = await fs.stat(p);
+    return s.isFile() ? { size: s.size, mtimeMs: s.mtimeMs } : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function readTextFile(p: string): Promise<string | null> {
+  try {
+    return (await fs.readFile(p, "utf8")).trim();
   } catch {
     return null;
   }

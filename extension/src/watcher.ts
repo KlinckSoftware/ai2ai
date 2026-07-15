@@ -10,19 +10,37 @@ import {
   resolveTarget,
 } from "./queue";
 import {
+  cleanupStaging,
   collectArtifacts,
   deleteResultFile,
-  ensureArtifactsDir,
+  ensureReportDirs,
   ensureResultsDir,
   parseResult,
-  readResultFile,
-  statResultFile,
+  readTextFile,
+  relocateStagedArtifacts,
+  statFile,
   type ResultFileStat,
 } from "./results";
-import { artifactsDir as artifactsPathFor, resultFilePath as resultPathFor } from "./paths";
+import {
+  artifactsDir as artifactsPathFor,
+  resultFilePath as resultPathFor,
+  stagingArtifactsDir,
+  stagingResultFile,
+} from "./paths";
 import type { Task } from "./types";
 
+// Where the agent was told to write for the current active task, so completion
+// knows whether to relocate from an in-workspace staging folder.
+interface ActiveReport {
+  id: string;
+  resultFile: string;
+  artifactsFolder: string;
+  staged: boolean;
+  workspaceRoot?: string;
+}
+
 let activeTask: Task | null = null;
+let activeReport: ActiveReport | null = null;
 let pollTimer: NodeJS.Timeout | undefined;
 let processing = false;
 
@@ -38,16 +56,41 @@ function autoCompleteEnabled(): boolean {
   return vscode.workspace.getConfiguration("ai2ai").get<boolean>("autoComplete", true);
 }
 
-/** Report targets for a task, or undefined when auto-complete is off or the
- *  mode is not "agent" (only agent mode reliably has a file-writing tool). */
+function currentWorkspaceRoot(): string | undefined {
+  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+}
+
+/**
+ * Decide where the agent should write for a task and record it in `activeReport`.
+ * Prefers an in-workspace staging folder (agent writes there without an approval
+ * prompt); falls back to ~/.ai2ai when no workspace is open (may prompt).
+ * Returns undefined when auto-complete is off or the mode is not "agent".
+ */
 function reportTargetsFor(root: string, task: Task): ReportTargets | undefined {
   if (!autoCompleteEnabled() || task.mode !== "agent") {
+    activeReport = null;
     return undefined;
   }
-  return {
-    resultFile: resultPathFor(root, task.id),
-    artifactsFolder: artifactsPathFor(root, task.id),
-  };
+
+  const wsRoot = currentWorkspaceRoot();
+  if (wsRoot) {
+    activeReport = {
+      id: task.id,
+      resultFile: stagingResultFile(wsRoot, task.id),
+      artifactsFolder: stagingArtifactsDir(wsRoot, task.id),
+      staged: true,
+      workspaceRoot: wsRoot,
+    };
+  } else {
+    activeReport = {
+      id: task.id,
+      resultFile: resultPathFor(root, task.id),
+      artifactsFolder: artifactsPathFor(root, task.id),
+      staged: false,
+    };
+  }
+
+  return { resultFile: activeReport.resultFile, artifactsFolder: activeReport.artifactsFolder };
 }
 
 export function startWatcher(context: vscode.ExtensionContext): void {
@@ -120,12 +163,16 @@ async function resumeOrProcess(): Promise<void> {
 
   if (claimedAgo < RESUME_INJECT_WINDOW_MS) {
     const config = vscode.workspace.getConfiguration("ai2ai");
+    const report = reportTargetsFor(root, running);
+    if (report) {
+      await ensureReportDirs(report.resultFile, report.artifactsFolder);
+    }
     const result = await injectPrompt(
       running.prompt,
       target,
       running.context,
       config.get<boolean>("autoSubmit", false),
-      reportTargetsFor(root, running)
+      report
     );
     showTaskNotification(running, result);
   } else {
@@ -137,12 +184,16 @@ async function resumeOrProcess(): Promise<void> {
     );
     if (action === "Re-inject Prompt") {
       const config = vscode.workspace.getConfiguration("ai2ai");
+      const report = reportTargetsFor(root, running);
+      if (report) {
+        await ensureReportDirs(report.resultFile, report.artifactsFolder);
+      }
       const result = await injectPrompt(
         running.prompt,
         target,
         running.context,
         config.get<boolean>("autoSubmit", false),
-        reportTargetsFor(root, running)
+        report
       );
       showTaskNotification(running, result);
     } else if (action === "Mark Complete") {
@@ -171,6 +222,7 @@ export async function processQueue(): Promise<void> {
         return;
       }
       activeTask = null;
+      activeReport = null;
     }
 
     const queued = await listQueuedTasks(root, target);
@@ -198,8 +250,7 @@ export async function processQueue(): Promise<void> {
 
     const report = reportTargetsFor(root, claimed);
     if (report) {
-      await ensureResultsDir(root);
-      await ensureArtifactsDir(root, claimed.id);
+      await ensureReportDirs(report.resultFile, report.artifactsFolder);
     }
 
     const result = await injectPrompt(
@@ -233,7 +284,10 @@ async function checkActiveResult(): Promise<void> {
 
   const root = resolveQueueRoot();
   const id = activeTask.id;
-  const stat = await statResultFile(root, id);
+  const report = activeReport?.id === id ? activeReport : null;
+  // Poll wherever the agent was told to write (in-workspace staging, or ~/.ai2ai).
+  const resultFile = report?.resultFile ?? resultPathFor(root, id);
+  const stat = await statFile(resultFile);
 
   if (!stat) {
     pendingResult = null;
@@ -253,18 +307,28 @@ async function checkActiveResult(): Promise<void> {
 
   completing = true;
   try {
-    const content = await readResultFile(root, id);
+    const content = await readTextFile(resultFile);
     if (content === null || content.length === 0) {
       return; // Nothing usable yet; try again next tick
     }
 
     const task = activeTask;
     const { failed, summary, error } = parseResult(content);
-    const artifacts = await collectArtifacts(root, id);
+
+    let artifacts: string[];
+    if (report?.staged && report.workspaceRoot) {
+      // Move the agent's in-workspace output to ~/.ai2ai, then wipe staging.
+      artifacts = await relocateStagedArtifacts(root, report.workspaceRoot, id);
+      await cleanupStaging(report.workspaceRoot, id);
+    } else {
+      artifacts = await collectArtifacts(root, id);
+      await deleteResultFile(root, id);
+    }
+
     await completeTask(root, task, summary, failed, error, artifacts);
-    await deleteResultFile(root, id);
 
     activeTask = null;
+    activeReport = null;
     pendingResult = null;
 
     const shortId = id.slice(0, 8);
