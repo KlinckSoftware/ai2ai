@@ -1,3 +1,9 @@
+/**
+ * Implements the ai2ai completion protocol and the result-file directive.
+ * Manages in-workspace staging vs ~/.ai2ai directory locations.
+ * Handles relocating staged artifacts to their final destinations.
+ * Parses the result file for success or FAILED markers.
+ */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
