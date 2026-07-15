@@ -23,6 +23,7 @@ Queue layout:
   outbox/              # done / failed results
   cancelled/           # cancelled before pickup
   results/             # agent-written summaries (<id>.result.md) + artifacts (<id>.artifacts/)
+  windows/             # per-window presence heartbeats (open_ide_workspace reads these)
 ```
 
 ## Quick start
@@ -114,7 +115,7 @@ Claude should call `dispatch_task`, then poll with `get_task_status` / `get_task
 
 | Tool | Purpose |
 |------|---------|
-| `open_ide_workspace` | Open the target IDE at a folder (call with the current project folder before dispatch, so the agent works in-workspace and doesn't hit the out-of-workspace prompt) |
+| `open_ide_workspace` | Open the target IDE at a folder (call with the current project folder before dispatch, so the agent works in-workspace and doesn't hit the out-of-workspace prompt). Skips launching if a live window is already open on that folder (via the extension's `windows/` heartbeats) |
 | `dispatch_task` | Queue a task for `cursor` or `antigravity` |
 | `get_task_status` | Check `queued / running / done / failed` |
 | `get_task_result` | Read summary + artifact paths after completion |
