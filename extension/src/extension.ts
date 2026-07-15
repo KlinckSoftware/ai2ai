@@ -1,8 +1,14 @@
 import * as vscode from "vscode";
-import { completeTask, findRunningTask, resolveQueueRoot, resolveTarget } from "./queue";
-import { collectArtifacts } from "./results";
+import { findRunningTask, resolveQueueRoot, resolveTarget } from "./queue";
 import { registerPresence } from "./presence";
-import { getActiveTask, processQueue, refreshActiveTaskFromDisk, setActiveTask, startWatcher } from "./watcher";
+import {
+  finalizeActiveTask,
+  getActiveTask,
+  processQueue,
+  refreshActiveTaskFromDisk,
+  setActiveTask,
+  startWatcher,
+} from "./watcher";
 
 export function activate(context: vscode.ExtensionContext): void {
   startWatcher(context);
@@ -46,12 +52,8 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
 
-      const root = resolveQueueRoot();
-      const artifacts = await collectArtifacts(root, task.id);
-      await completeTask(root, task, summary, false, undefined, artifacts);
-      setActiveTask(null);
+      await finalizeActiveTask(task, summary, false);
       void vscode.window.showInformationMessage(`AI2AI: Task ${task.id.slice(0, 8)} marked complete.`);
-      await processQueue();
     }),
 
     vscode.commands.registerCommand("ai2ai.listChatCommands", async () => {
@@ -89,11 +91,8 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
 
-      const root = resolveQueueRoot();
-      await completeTask(root, task, "Task failed", true, error);
-      setActiveTask(null);
+      await finalizeActiveTask(task, "Task failed", true, error);
       void vscode.window.showWarningMessage(`AI2AI: Task ${task.id.slice(0, 8)} marked failed.`);
-      await processQueue();
     })
   );
 }

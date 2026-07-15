@@ -2,7 +2,7 @@
   "name": "ai2ai",
   "displayName": "AI2AI Bridge",
   "description": "Receive coding tasks from Claude and inject them into Cursor or Antigravity agent chat",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "local",
   "license": "MIT",
   "repository": {
