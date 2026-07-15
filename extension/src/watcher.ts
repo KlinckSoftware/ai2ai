@@ -1,31 +1,64 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { injectPrompt, type InjectResult } from "./inject";
+import { injectPrompt, type InjectResult, type ReportTargets } from "./inject";
 import {
   claimTask,
+  completeTask,
   findRunningTask,
   listQueuedTasks,
   resolveQueueRoot,
   resolveTarget,
 } from "./queue";
+import {
+  collectArtifacts,
+  deleteResultFile,
+  ensureArtifactsDir,
+  ensureResultsDir,
+  parseResult,
+  readResultFile,
+  statResultFile,
+  type ResultFileStat,
+} from "./results";
+import { artifactsDir as artifactsPathFor, resultFilePath as resultPathFor } from "./paths";
 import type { Task } from "./types";
 
 let activeTask: Task | null = null;
 let pollTimer: NodeJS.Timeout | undefined;
 let processing = false;
 
+// Tracks the result file seen for the active task across poll ticks so we only
+// complete once its size/mtime have settled (the agent finished writing).
+let pendingResult: { id: string; stat: ResultFileStat } | null = null;
+
 // A claim younger than this on activation is assumed to be our own claim
 // interrupted by a window reload (openFolder), so we re-inject automatically.
 const RESUME_INJECT_WINDOW_MS = 2 * 60 * 1000;
 
+function autoCompleteEnabled(): boolean {
+  return vscode.workspace.getConfiguration("ai2ai").get<boolean>("autoComplete", true);
+}
+
+/** Report targets for a task, or undefined when auto-complete is off or the
+ *  mode is not "agent" (only agent mode reliably has a file-writing tool). */
+function reportTargetsFor(root: string, task: Task): ReportTargets | undefined {
+  if (!autoCompleteEnabled() || task.mode !== "agent") {
+    return undefined;
+  }
+  return {
+    resultFile: resultPathFor(root, task.id),
+    artifactsFolder: artifactsPathFor(root, task.id),
+  };
+}
+
 export function startWatcher(context: vscode.ExtensionContext): void {
+  void ensureResultsDir(resolveQueueRoot());
   void resumeOrProcess();
 
   const config = vscode.workspace.getConfiguration("ai2ai");
   const interval = config.get<number>("pollIntervalMs", 2000);
 
   pollTimer = setInterval(() => {
-    void processQueue();
+    void poll();
   }, interval);
 
   context.subscriptions.push({
@@ -46,10 +79,17 @@ export function startWatcher(context: vscode.ExtensionContext): void {
       }
       const next = vscode.workspace.getConfiguration("ai2ai").get<number>("pollIntervalMs", 2000);
       pollTimer = setInterval(() => {
-        void processQueue();
+        void poll();
       }, next);
     })
   );
+}
+
+/** One tick: auto-complete the active task if its result file landed, then try
+ *  to claim the next queued task. */
+async function poll(): Promise<void> {
+  await checkActiveResult();
+  await processQueue();
 }
 
 export function getActiveTask(): Task | null {
@@ -84,9 +124,10 @@ async function resumeOrProcess(): Promise<void> {
       running.prompt,
       target,
       running.context,
-      config.get<boolean>("autoSubmit", false)
+      config.get<boolean>("autoSubmit", false),
+      reportTargetsFor(root, running)
     );
-    await showTaskNotification(running, result);
+    showTaskNotification(running, result);
   } else {
     const action = await vscode.window.showInformationMessage(
       `AI2AI: task ${running.id.slice(0, 8)} is still running.`,
@@ -100,9 +141,10 @@ async function resumeOrProcess(): Promise<void> {
         running.prompt,
         target,
         running.context,
-        config.get<boolean>("autoSubmit", false)
+        config.get<boolean>("autoSubmit", false),
+        reportTargetsFor(root, running)
       );
-      await showTaskNotification(running, result);
+      showTaskNotification(running, result);
     } else if (action === "Mark Complete") {
       await vscode.commands.executeCommand("ai2ai.markComplete");
     } else if (action === "Mark Failed") {
@@ -142,6 +184,7 @@ export async function processQueue(): Promise<void> {
       return;
     }
     activeTask = claimed;
+    pendingResult = null;
 
     const config = vscode.workspace.getConfiguration("ai2ai");
 
@@ -153,14 +196,21 @@ export async function processQueue(): Promise<void> {
       }
     }
 
+    const report = reportTargetsFor(root, claimed);
+    if (report) {
+      await ensureResultsDir(root);
+      await ensureArtifactsDir(root, claimed.id);
+    }
+
     const result = await injectPrompt(
       claimed.prompt,
       target,
       claimed.context,
-      config.get<boolean>("autoSubmit", false)
+      config.get<boolean>("autoSubmit", false),
+      report
     );
 
-    await showTaskNotification(claimed, result);
+    showTaskNotification(claimed, result);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     void vscode.window.showErrorMessage(`AI2AI failed to process task: ${message}`);
@@ -169,29 +219,97 @@ export async function processQueue(): Promise<void> {
   }
 }
 
-async function showTaskNotification(task: Task, inject: InjectResult): Promise<void> {
-  const id = task.id.slice(0, 8);
-  const message = inject.submitted
-    ? `AI2AI task ${id} sent to the agent. Mark complete when it finishes.`
-    : inject.chatOpened && inject.pasted
-      ? `AI2AI task ready (${id}). Click Send in agent chat, then mark complete.`
-      : `AI2AI task ${id}: prompt copied to clipboard — open agent chat, paste (Ctrl+V) and Send, then mark complete.`;
+let completing = false;
 
-  const action = await vscode.window.showInformationMessage(
-    message,
-    "Mark Complete",
-    "Mark Failed",
-    "Copy Prompt Again"
-  );
-
-  if (action === "Mark Complete") {
-    await vscode.commands.executeCommand("ai2ai.markComplete");
-  } else if (action === "Mark Failed") {
-    await vscode.commands.executeCommand("ai2ai.markFailed");
-  } else if (action === "Copy Prompt Again") {
-    await vscode.env.clipboard.writeText(task.prompt);
-    void vscode.window.showInformationMessage("AI2AI: prompt copied.");
+/**
+ * When auto-complete is on, watch for the agent's result file and finish the
+ * task from its contents — no popup to click, no summary to type. The file must
+ * look identical across two ticks so we don't read a half-written file.
+ */
+async function checkActiveResult(): Promise<void> {
+  if (completing || !activeTask || !autoCompleteEnabled() || activeTask.mode !== "agent") {
+    return;
   }
+
+  const root = resolveQueueRoot();
+  const id = activeTask.id;
+  const stat = await statResultFile(root, id);
+
+  if (!stat) {
+    pendingResult = null;
+    return;
+  }
+
+  const stable =
+    pendingResult?.id === id &&
+    pendingResult.stat.size === stat.size &&
+    pendingResult.stat.mtimeMs === stat.mtimeMs;
+
+  if (!stable) {
+    // First sighting (or still growing) — remember it and settle next tick.
+    pendingResult = { id, stat };
+    return;
+  }
+
+  completing = true;
+  try {
+    const content = await readResultFile(root, id);
+    if (content === null || content.length === 0) {
+      return; // Nothing usable yet; try again next tick
+    }
+
+    const task = activeTask;
+    const { failed, summary, error } = parseResult(content);
+    const artifacts = await collectArtifacts(root, id);
+    await completeTask(root, task, summary, failed, error, artifacts);
+    await deleteResultFile(root, id);
+
+    activeTask = null;
+    pendingResult = null;
+
+    const shortId = id.slice(0, 8);
+    const artifactNote = artifacts.length ? ` (${artifacts.length} artifact${artifacts.length > 1 ? "s" : ""})` : "";
+    void vscode.window.showInformationMessage(
+      failed
+        ? `AI2AI task ${shortId} reported FAILED and was closed out.`
+        : `AI2AI task ${shortId} auto-completed from the agent's result${artifactNote}.`
+    );
+  } finally {
+    completing = false;
+  }
+}
+
+function showTaskNotification(task: Task, inject: InjectResult): void {
+  const id = task.id.slice(0, 8);
+  const willAutoComplete = autoCompleteEnabled() && task.mode === "agent";
+
+  const base = inject.submitted
+    ? `AI2AI task ${id} sent to the agent.`
+    : inject.chatOpened && inject.pasted
+      ? `AI2AI task ${id} pasted into agent chat — click Send.`
+      : `AI2AI task ${id}: prompt copied to clipboard — open agent chat, paste (Ctrl+V) and Send.`;
+
+  // Auto-complete path: informational only, no buttons to babysit.
+  if (willAutoComplete) {
+    void vscode.window.showInformationMessage(
+      `${base} It will auto-complete when the agent finishes.`
+    );
+    return;
+  }
+
+  // Manual path keeps the completion buttons.
+  void vscode.window
+    .showInformationMessage(`${base} Then mark it complete.`, "Mark Complete", "Mark Failed", "Copy Prompt Again")
+    .then(async (action) => {
+      if (action === "Mark Complete") {
+        await vscode.commands.executeCommand("ai2ai.markComplete");
+      } else if (action === "Mark Failed") {
+        await vscode.commands.executeCommand("ai2ai.markFailed");
+      } else if (action === "Copy Prompt Again") {
+        await vscode.env.clipboard.writeText(task.prompt);
+        void vscode.window.showInformationMessage("AI2AI: prompt copied.");
+      }
+    });
 }
 
 function normalizePath(p: string): string {

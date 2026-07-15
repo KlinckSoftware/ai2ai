@@ -75,7 +75,8 @@ export async function completeTask(
   task: Task,
   summary: string,
   failed = false,
-  error?: string
+  error?: string,
+  artifacts?: string[]
 ): Promise<Task> {
   const updated: Task = {
     ...task,
@@ -85,6 +86,7 @@ export async function completeTask(
       summary,
       error,
       completedAt: now(),
+      artifacts: artifacts && artifacts.length > 0 ? artifacts : undefined,
     },
   };
 

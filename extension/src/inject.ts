@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { resultDirective } from "./results";
 import type { TaskContext, TaskTarget } from "./types";
 
 const DEFAULT_CHAT_COMMANDS: Record<TaskTarget, string[]> = {
@@ -24,7 +25,12 @@ export interface InjectResult {
   submitted: boolean;
 }
 
-function buildPromptBody(prompt: string, context?: TaskContext): string {
+export interface ReportTargets {
+  resultFile: string;
+  artifactsFolder: string;
+}
+
+function buildPromptBody(prompt: string, context?: TaskContext, report?: ReportTargets): string {
   const parts = [prompt];
 
   if (context?.files?.length) {
@@ -40,6 +46,10 @@ function buildPromptBody(prompt: string, context?: TaskContext): string {
 
   if (context?.notes) {
     parts.push("", context.notes);
+  }
+
+  if (report) {
+    parts.push(resultDirective(report.resultFile, report.artifactsFolder));
   }
 
   return parts.join("\n");
@@ -61,10 +71,11 @@ export async function injectPrompt(
   prompt: string,
   target: TaskTarget,
   context?: TaskContext,
-  autoSubmit = false
+  autoSubmit = false,
+  report?: ReportTargets
 ): Promise<InjectResult> {
   const config = vscode.workspace.getConfiguration("ai2ai");
-  const body = buildPromptBody(prompt, context);
+  const body = buildPromptBody(prompt, context, report);
   const result: InjectResult = { chatOpened: false, pasted: false, submitted: false };
 
   // The prompt always lands on the clipboard so the user can paste manually

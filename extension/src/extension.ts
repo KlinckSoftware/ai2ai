@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { completeTask, findRunningTask, resolveQueueRoot, resolveTarget } from "./queue";
+import { collectArtifacts } from "./results";
 import { getActiveTask, processQueue, refreshActiveTaskFromDisk, setActiveTask, startWatcher } from "./watcher";
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -44,7 +45,8 @@ export function activate(context: vscode.ExtensionContext): void {
       }
 
       const root = resolveQueueRoot();
-      await completeTask(root, task, summary, false);
+      const artifacts = await collectArtifacts(root, task.id);
+      await completeTask(root, task, summary, false, undefined, artifacts);
       setActiveTask(null);
       void vscode.window.showInformationMessage(`AI2AI: Task ${task.id.slice(0, 8)} marked complete.`);
       await processQueue();
