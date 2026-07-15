@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { basename, extname } from "node:path";
+import { basename, extname, join } from "node:path";
 import { z } from "zod";
 import {
   cancelTask,
@@ -11,6 +13,22 @@ import {
   getTaskStatus,
   listPending,
 } from "./queue.js";
+
+/** Resolve the IDE CLI, preferring an env override, then the known Windows default. */
+function resolveIdeCli(target: "cursor" | "antigravity"): string | null {
+  const envKey = target === "antigravity" ? "AI2AI_ANTIGRAVITY_CLI" : "AI2AI_CURSOR_CLI";
+  const override = process.env[envKey];
+  if (override && existsSync(override)) {
+    return override;
+  }
+  const localAppData = process.env.LOCALAPPDATA ?? "";
+  if (target === "antigravity") {
+    const def = join(localAppData, "Programs", "Antigravity IDE", "bin", "antigravity-ide.cmd");
+    return existsSync(def) ? def : null;
+  }
+  const def = join(localAppData, "Programs", "cursor", "resources", "app", "bin", "cursor.cmd");
+  return existsSync(def) ? def : "cursor"; // fall back to PATH
+}
 
 const IMAGE_MIME: Record<string, string> = {
   ".png": "image/png",
@@ -72,6 +90,82 @@ server.registerTool(
             null,
             2
           ),
+        },
+      ],
+    };
+  }
+);
+
+server.registerTool(
+  "open_ide_workspace",
+  {
+    description:
+      "Open the target IDE (Antigravity or Cursor) at a folder so a dispatched task runs hands-free in that workspace. Call this with the current session's project folder BEFORE dispatch_task (pass the same path as dispatch_task's `workspace`). Opening/reusing the window on that folder makes the agent's writes in-workspace, which avoids Antigravity's out-of-workspace approval prompt. Give it a few seconds to open before dispatching.",
+    inputSchema: z.object({
+      target: z.enum(["cursor", "antigravity"]),
+      workspace: z.string().min(1).describe("Absolute path to the folder to open"),
+    }),
+  },
+  async ({ target, workspace }) => {
+    if (!existsSync(workspace)) {
+      return {
+        content: [
+          { type: "text" as const, text: JSON.stringify({ ok: false, error: `Workspace path does not exist: ${workspace}` }) },
+        ],
+        isError: true,
+      };
+    }
+
+    const cli = resolveIdeCli(target);
+    if (!cli) {
+      const envKey = target === "antigravity" ? "AI2AI_ANTIGRAVITY_CLI" : "AI2AI_CURSOR_CLI";
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify({
+              ok: false,
+              error: `Could not locate the ${target} CLI. Set ${envKey} to its full path.`,
+            }),
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    try {
+      // Quote both paths so folders with spaces work; input is operator-supplied, not web content.
+      const child = spawn(`"${cli}" "${workspace}"`, {
+        shell: true,
+        detached: true,
+        stdio: "ignore",
+      });
+      child.unref();
+    } catch (error) {
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify({
+              ok: false,
+              error: error instanceof Error ? error.message : "Failed to launch IDE",
+            }),
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify({
+            ok: true,
+            target,
+            workspace,
+            message: `Opening ${target} at ${workspace}. Wait a few seconds for the window, then dispatch_task with workspace set to the same path.`,
+          }),
         },
       ],
     };
