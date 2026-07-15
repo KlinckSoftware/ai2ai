@@ -22,6 +22,7 @@ Queue layout:
   running/             # claimed by an IDE instance
   outbox/              # done / failed results
   cancelled/           # cancelled before pickup
+  results/             # agent-written summaries (<id>.result.md) + artifacts (<id>.artifacts/)
 ```
 
 ## Quick start
@@ -115,7 +116,8 @@ Claude should call `dispatch_task`, then poll with `get_task_status` / `get_task
 |------|---------|
 | `dispatch_task` | Queue a task for `cursor` or `antigravity` |
 | `get_task_status` | Check `queued / running / done / failed` |
-| `get_task_result` | Read summary after completion |
+| `get_task_result` | Read summary + artifact paths after completion |
+| `read_task_artifact` | Fetch a produced file (e.g. a generated image) — images returned inline, other files as base64 |
 | `wait_for_task` | Block until done/failed/cancelled or timeout (default 120s, max 600s) — preferred over polling |
 | `list_pending` | Inspect queue (target filter applies to running tasks too) |
 | `cancel_task` | Cancel before IDE pickup |
@@ -138,15 +140,31 @@ Queue order: `high` priority first, then `normal`, then `low`; ties by `createdA
 }
 ```
 
-## IDE workflow (manual send)
+## IDE workflow (auto-complete)
 
-1. Extension picks up the task from `inbox/{target}/`
-2. Moves it to `running/`
-3. Optionally opens the workspace
-4. Opens agent chat and pastes the prompt
-5. **You click Send**
-6. When done, run **AI2AI: Mark Active Task Complete** (or use the notification buttons)
-7. Claude reads the result via `get_task_result`
+Agent-mode tasks run hands-free when `ai2ai.autoComplete` is on (default):
+
+1. Extension picks up the task from `inbox/{target}/`, moves it to `running/`
+2. Optionally opens the workspace
+3. Submits the prompt to the agent (Antigravity: `sendPromptToAgentPanel`; Cursor: open chat + paste, with auto-submit optional)
+4. The injected prompt carries a **completion protocol**: the agent saves any produced files into `~/.ai2ai/results/<taskId>.artifacts/` and writes a summary to `~/.ai2ai/results/<taskId>.result.md` when done
+5. The extension watches for that summary file; once it stops changing it auto-completes the task (collecting artifact paths), moves it to `outbox/`, and shows an informational toast — **no button to click**
+6. Claude reads the summary via `get_task_result` and any images via `read_task_artifact`
+
+If the agent writes `FAILED: <reason>` as the first line, the task is marked failed with that reason.
+
+Turn `ai2ai.autoComplete` off (or dispatch with `mode` = `ask`/`plan`) to fall back to manual **AI2AI: Mark Active Task Complete**.
+
+### Image / artifact requests
+
+Ask the IDE agent (e.g. Gemini in Antigravity) to generate an image and it flows straight back:
+
+```
+Dispatch to antigravity (mode agent):
+Generate a 1024x1024 app icon: a minimalist blue fox head on white. Save it as icon.png.
+```
+
+The agent saves `icon.png` into the task's artifacts folder; on completion its absolute path appears in `get_task_result` → `artifacts`, and `read_task_artifact` returns the image inline so Claude can view it directly.
 
 Extension commands:
 

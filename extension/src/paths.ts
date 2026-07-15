@@ -20,6 +20,19 @@ export function outboxDir(root: string): string {
   return path.join(root, "outbox");
 }
 
+export function resultsDir(root: string): string {
+  return path.join(root, "results");
+}
+
+export function resultFilePath(root: string, id: string): string {
+  return path.join(resultsDir(root), `${id}.result.md`);
+}
+
+/** Folder where the agent drops produced files (generated images, etc.). */
+export function artifactsDir(root: string, id: string): string {
+  return path.join(resultsDir(root), `${id}.artifacts`);
+}
+
 export function taskPath(dir: string, id: string): string {
   return path.join(dir, `${id}.json`);
 }

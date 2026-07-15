@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { readFile, stat } from "node:fs/promises";
+import { basename, extname } from "node:path";
 import { z } from "zod";
 import {
   cancelTask,
@@ -9,6 +11,19 @@ import {
   getTaskStatus,
   listPending,
 } from "./queue.js";
+
+const IMAGE_MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".bmp": "image/bmp",
+  ".svg": "image/svg+xml",
+};
+
+// Guard against returning huge blobs inline (base64 ~1.33x the byte size).
+const MAX_INLINE_BYTES = 12 * 1024 * 1024;
 
 const server = new McpServer({
   name: "ai2ai-bridge",
@@ -37,7 +52,7 @@ server.registerTool(
   "dispatch_task",
   {
     description:
-      "Queue a coding task for Cursor Desktop or Antigravity IDE. The IDE extension picks it up and opens agent chat with the prompt prefilled. User clicks Send manually in v1.",
+      "Queue a coding task for Cursor Desktop or Antigravity IDE. The IDE extension picks it up and submits it to the agent. Agent-mode tasks auto-complete: the agent writes its summary to a result file the extension watches, so no manual Send or Mark Complete is needed. Poll with wait_for_task, then read get_task_result.",
     inputSchema: dispatchSchema,
   },
   async (input) => {
@@ -52,7 +67,7 @@ server.registerTool(
               taskId: task.id,
               status: task.status,
               target: task.target,
-              message: `Task queued for ${task.target}. Open the IDE and click Send when the prompt appears.`,
+              message: `Task queued for ${task.target}. Make sure the IDE is open with the AI2AI extension running; it will submit the prompt and (in agent mode) auto-complete when the agent finishes.`,
             },
             null,
             2
@@ -134,6 +149,7 @@ server.registerTool(
         ],
       };
     }
+    const artifacts = task.result?.artifacts ?? [];
     return {
       content: [
         {
@@ -144,10 +160,128 @@ server.registerTool(
               taskId: task.id,
               status: task.status,
               result: task.result,
+              artifacts,
+              artifactsHint:
+                artifacts.length > 0
+                  ? "The agent produced files (e.g. generated images). Each entry is an absolute path you can open with your file-reading tool, or call read_task_artifact to receive an image inline."
+                  : undefined,
             },
             null,
             2
           ),
+        },
+      ],
+    };
+  }
+);
+
+server.registerTool(
+  "read_task_artifact",
+  {
+    description:
+      "Return a file the IDE agent produced for a completed task (e.g. a Gemini-generated image). Images are returned inline so you can view them directly; other files are returned as base64 with their path. Omit `path` to get the first artifact.",
+    inputSchema: z.object({
+      taskId: z.string().uuid(),
+      path: z
+        .string()
+        .optional()
+        .describe("Absolute path of a specific artifact (must be one listed in the task result). Defaults to the first."),
+    }),
+  },
+  async ({ taskId, path: requested }) => {
+    const task = await getTaskResult(taskId);
+    if (!task) {
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify({ ok: false, error: "Task not found" }) }],
+        isError: true,
+      };
+    }
+
+    const artifacts = task.result?.artifacts ?? [];
+    if (artifacts.length === 0) {
+      return {
+        content: [
+          { type: "text" as const, text: JSON.stringify({ ok: false, error: "Task has no artifacts" }) },
+        ],
+        isError: true,
+      };
+    }
+
+    // Only serve a path the task actually reported — blocks path traversal.
+    const target = requested ?? artifacts[0];
+    if (!artifacts.includes(target)) {
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify({ ok: false, error: "Path is not an artifact of this task", artifacts }),
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    let bytes: Buffer;
+    try {
+      const info = await stat(target);
+      if (info.size > MAX_INLINE_BYTES) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({
+                ok: false,
+                error: `Artifact is ${info.size} bytes, over the ${MAX_INLINE_BYTES}-byte inline limit. Open it by path instead.`,
+                path: target,
+              }),
+            },
+          ],
+          isError: true,
+        };
+      }
+      bytes = await readFile(target);
+    } catch (error) {
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify({
+              ok: false,
+              error: error instanceof Error ? error.message : "Read failed",
+              path: target,
+            }),
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const ext = extname(target).toLowerCase();
+    const mime = IMAGE_MIME[ext];
+    const base64 = bytes.toString("base64");
+
+    if (mime && mime !== "image/svg+xml") {
+      // Inline image the client can render directly.
+      return {
+        content: [
+          { type: "text" as const, text: `Artifact ${basename(target)} (${mime}, ${bytes.length} bytes)` },
+          { type: "image" as const, data: base64, mimeType: mime },
+        ],
+      };
+    }
+
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify({
+            ok: true,
+            path: target,
+            name: basename(target),
+            bytes: bytes.length,
+            mimeType: mime ?? "application/octet-stream",
+            base64,
+          }),
         },
       ],
     };

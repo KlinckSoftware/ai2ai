@@ -6,6 +6,7 @@ import {
   CANCELLED_DIR,
   INBOX_DIR,
   OUTBOX_DIR,
+  RESULTS_DIR,
   RUNNING_DIR,
   inboxForTarget,
   taskFilePath,
@@ -21,6 +22,7 @@ async function ensureDirs(): Promise<void> {
     RUNNING_DIR,
     OUTBOX_DIR,
     CANCELLED_DIR,
+    RESULTS_DIR,
   ];
   await Promise.all(dirs.map((d) => mkdir(d, { recursive: true })));
 }

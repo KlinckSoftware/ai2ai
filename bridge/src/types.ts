@@ -12,6 +12,8 @@ export interface TaskResult {
   summary: string;
   error?: string;
   completedAt: string;
+  /** Absolute paths of files the agent produced (e.g. generated images). */
+  artifacts?: string[];
 }
 
 export interface Task {
