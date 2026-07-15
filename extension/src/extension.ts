@@ -1,10 +1,12 @@
 import * as vscode from "vscode";
 import { completeTask, findRunningTask, resolveQueueRoot, resolveTarget } from "./queue";
 import { collectArtifacts } from "./results";
+import { registerPresence } from "./presence";
 import { getActiveTask, processQueue, refreshActiveTaskFromDisk, setActiveTask, startWatcher } from "./watcher";
 
 export function activate(context: vscode.ExtensionContext): void {
   startWatcher(context);
+  registerPresence(context);
 
   context.subscriptions.push(
     vscode.commands.registerCommand("ai2ai.processNow", async () => {

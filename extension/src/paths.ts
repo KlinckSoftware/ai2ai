@@ -56,4 +56,14 @@ export function taskPath(dir: string, id: string): string {
   return path.join(dir, `${id}.json`);
 }
 
+/** Folder of per-window presence heartbeats, so the bridge can tell whether an
+ *  IDE window is already open on a given workspace before launching a new one. */
+export function windowsDir(root: string): string {
+  return path.join(root, "windows");
+}
+
+export function windowFilePath(root: string, id: string): string {
+  return path.join(windowsDir(root), `${id}.json`);
+}
+
 type TaskTarget = import("./types").TaskTarget;

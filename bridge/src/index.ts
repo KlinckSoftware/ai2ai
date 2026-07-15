@@ -3,9 +3,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { basename, extname, join, normalize } from "node:path";
 import { z } from "zod";
+import { WINDOWS_DIR } from "./paths.js";
 import {
   cancelTask,
   dispatchTask,
@@ -13,6 +14,45 @@ import {
   getTaskStatus,
   listPending,
 } from "./queue.js";
+
+// A window heartbeat is considered live if refreshed within this window.
+const PRESENCE_FRESH_MS = 20_000;
+
+function normalizePath(p: string): string {
+  const cleaned = normalize(p).replace(new RegExp(`[\\\\/]+$`), "");
+  return process.platform === "win32" ? cleaned.toLowerCase() : cleaned;
+}
+
+/** True if an IDE window for `target` is already open on `workspace` (fresh heartbeat). */
+async function isWindowOpenOn(target: "cursor" | "antigravity", workspace: string): Promise<boolean> {
+  let entries: string[];
+  try {
+    entries = await readdir(WINDOWS_DIR);
+  } catch {
+    return false;
+  }
+  const want = normalizePath(workspace);
+  for (const entry of entries) {
+    if (!entry.endsWith(".json")) continue;
+    try {
+      const raw = await readFile(join(WINDOWS_DIR, entry), "utf8");
+      const w = JSON.parse(raw) as {
+        target?: string;
+        workspaceRoot?: string | null;
+        updatedAt?: string;
+      };
+      if (w.target !== target || !w.workspaceRoot) continue;
+      if (normalizePath(w.workspaceRoot) !== want) continue;
+      const age = Date.now() - Date.parse(w.updatedAt ?? "");
+      if (Number.isFinite(age) && age < PRESENCE_FRESH_MS) {
+        return true;
+      }
+    } catch {
+      // Skip unreadable/stale entries
+    }
+  }
+  return false;
+}
 
 /** Resolve the IDE CLI, preferring an env override, then the known Windows default. */
 function resolveIdeCli(target: "cursor" | "antigravity"): string | null {
@@ -113,6 +153,24 @@ server.registerTool(
           { type: "text" as const, text: JSON.stringify({ ok: false, error: `Workspace path does not exist: ${workspace}` }) },
         ],
         isError: true,
+      };
+    }
+
+    // Skip launching if a live window is already open on this exact folder.
+    if (await isWindowOpenOn(target, workspace)) {
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify({
+              ok: true,
+              target,
+              workspace,
+              alreadyOpen: true,
+              message: `${target} is already open on ${workspace}. Dispatch now — no need to wait.`,
+            }),
+          },
+        ],
       };
     }
 
