@@ -33,6 +33,25 @@ export function artifactsDir(root: string, id: string): string {
   return path.join(resultsDir(root), `${id}.artifacts`);
 }
 
+// --- Workspace staging -----------------------------------------------------
+// Antigravity prompts on any agent write OUTSIDE the open workspace, so for
+// hands-free runs the agent writes into a folder INSIDE the workspace and the
+// extension (which is not gated by the agent's approval system) relocates the
+// output to ~/.ai2ai/results afterward.
+
+/** Per-task staging folder inside the workspace the agent is operating in. */
+export function stagingRoot(workspaceRoot: string, id: string): string {
+  return path.join(workspaceRoot, ".ai2ai", id);
+}
+
+export function stagingResultFile(workspaceRoot: string, id: string): string {
+  return path.join(stagingRoot(workspaceRoot, id), "result.md");
+}
+
+export function stagingArtifactsDir(workspaceRoot: string, id: string): string {
+  return path.join(stagingRoot(workspaceRoot, id), "artifacts");
+}
+
 export function taskPath(dir: string, id: string): string {
   return path.join(dir, `${id}.json`);
 }
