@@ -1,3 +1,4 @@
+import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { injectPrompt, type InjectResult, type ReportTargets } from "./inject";
@@ -25,6 +26,7 @@ import {
   artifactsDir as artifactsPathFor,
   resultFilePath as resultPathFor,
   stagingArtifactsDir,
+  stagingBaseDir,
   stagingResultFile,
 } from "./paths";
 import type { Task } from "./types";
@@ -128,12 +130,63 @@ export function startWatcher(context: vscode.ExtensionContext): void {
   );
 }
 
+let lastSweepAt = 0;
+const SWEEP_INTERVAL_MS = 30_000;
+
 /** One tick: auto-complete the active task if its result file landed, fail it if
- *  it has stalled past the timeout, then try to claim the next queued task. */
+ *  it has stalled past the timeout, sweep orphan staging, then claim the next task. */
 async function poll(): Promise<void> {
   await checkActiveResult();
   await checkActiveTimeout();
+  await sweepOrphanStaging();
   await processQueue();
+}
+
+/**
+ * Remove leftover in-workspace staging folders (`<workspace>/.ai2ai/<taskId>/`) whose
+ * task is neither the active one nor currently running — e.g. an agent that wrote its
+ * output after a timeout-fail, or a crash leftover. Throttled so we don't stat the repo
+ * every tick.
+ */
+async function sweepOrphanStaging(): Promise<void> {
+  if (Date.now() - lastSweepAt < SWEEP_INTERVAL_MS) {
+    return;
+  }
+  lastSweepAt = Date.now();
+
+  const wsRoot = currentWorkspaceRoot();
+  if (!wsRoot) {
+    return;
+  }
+
+  const baseDir = stagingBaseDir(wsRoot);
+  const entries = await fs
+    .readdir(baseDir, { withFileTypes: true })
+    .catch(() => [] as import("node:fs").Dirent[]);
+  if (entries.length === 0) {
+    return; // no staging base dir — nothing to sweep
+  }
+
+  const root = resolveQueueRoot();
+  const target = resolveTarget();
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const id = entry.name;
+    // Only touch our own task-id (UUID) folders, never other .ai2ai contents.
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      continue;
+    }
+    if (activeTask?.id === id) {
+      continue; // in-flight for this window
+    }
+    // Skip anything still claimed (possibly by another window on the same folder).
+    if (await findRunningTask(root, target, id)) {
+      continue;
+    }
+    await cleanupStaging(wsRoot, id);
+  }
 }
 
 export function getActiveTask(): Task | null {
