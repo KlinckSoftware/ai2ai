@@ -327,6 +327,54 @@ export async function processQueue(): Promise<void> {
 let completing = false;
 
 /**
+ * Relocate (staged) or collect (~/.ai2ai) a task's artifacts and clean up its
+ * result/staging files. Returns the final absolute artifact paths. Used by both
+ * the auto-complete path and manual Mark Complete/Failed, so a staged task's
+ * artifacts are captured either way.
+ */
+async function harvestArtifacts(root: string, taskId: string): Promise<string[]> {
+  const report = activeReport?.id === taskId ? activeReport : null;
+  if (report?.staged && report.workspaceRoot) {
+    const artifacts = await relocateStagedArtifacts(root, report.workspaceRoot, taskId);
+    await cleanupStaging(report.workspaceRoot, taskId);
+    return artifacts;
+  }
+  const artifacts = await collectArtifacts(root, taskId);
+  await deleteResultFile(root, taskId);
+  return artifacts;
+}
+
+/**
+ * Finish a task from an externally-supplied summary (manual Mark Complete/Failed):
+ * harvest its artifacts (including staged ones), write the result, clear active
+ * state if it was the active task, and advance the queue.
+ */
+export async function finalizeActiveTask(
+  task: Task,
+  summary: string,
+  failed: boolean,
+  error?: string
+): Promise<void> {
+  if (completing) {
+    return;
+  }
+  completing = true;
+  try {
+    const root = resolveQueueRoot();
+    const artifacts = await harvestArtifacts(root, task.id);
+    await completeTask(root, task, summary, failed, error, artifacts);
+    if (activeTask?.id === task.id) {
+      activeTask = null;
+      activeReport = null;
+      pendingResult = null;
+    }
+  } finally {
+    completing = false;
+  }
+  await processQueue();
+}
+
+/**
  * When auto-complete is on, watch for the agent's result file and finish the
  * task from its contents — no popup to click, no summary to type. The file must
  * look identical across two ticks so we don't read a half-written file.
@@ -369,16 +417,7 @@ async function checkActiveResult(): Promise<void> {
     const task = activeTask;
     const { failed, summary, error } = parseResult(content);
 
-    let artifacts: string[];
-    if (report?.staged && report.workspaceRoot) {
-      // Move the agent's in-workspace output to ~/.ai2ai, then wipe staging.
-      artifacts = await relocateStagedArtifacts(root, report.workspaceRoot, id);
-      await cleanupStaging(report.workspaceRoot, id);
-    } else {
-      artifacts = await collectArtifacts(root, id);
-      await deleteResultFile(root, id);
-    }
-
+    const artifacts = await harvestArtifacts(root, id);
     await completeTask(root, task, summary, failed, error, artifacts);
 
     activeTask = null;
@@ -432,16 +471,15 @@ async function checkActiveTimeout(): Promise<void> {
   try {
     const task = activeTask;
     const seconds = Math.round(timeoutMs / 1000);
+    const artifacts = await harvestArtifacts(root, id);
     await completeTask(
       root,
       task,
       "Task timed out",
       true,
-      `No result file after ${seconds}s — the agent stalled, never wrote the completion file, or the IDE was closed.`
+      `No result file after ${seconds}s — the agent stalled, never wrote the completion file, or the IDE was closed.`,
+      artifacts
     );
-    if (report?.staged && report.workspaceRoot) {
-      await cleanupStaging(report.workspaceRoot, id);
-    }
 
     activeTask = null;
     activeReport = null;
