@@ -4,6 +4,11 @@
   "description": "Receive coding tasks from Claude and inject them into Cursor or Antigravity agent chat",
   "version": "0.1.0",
   "publisher": "local",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/local/ai2ai"
+  },
   "engines": {
     "vscode": "^1.90.0"
   },
