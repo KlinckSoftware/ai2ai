@@ -1,0 +1,81 @@
+---
+name: ai2ai-dispatch
+description: >
+  Offload a coding task or image generation to a Cursor/Antigravity IDE agent via the
+  ai2ai MCP bridge, so the work runs on the IDE subscription instead of Claude API tokens.
+  Use when the user says "dispatch to antigravity/cursor", "use ai2ai", "send this to the
+  IDE agent", "have the subscription agent do X", "generate an image with antigravity/gemini",
+  or otherwise wants a task handed to a local IDE agent. Covers dispatching, hands-free
+  auto-complete, and reading results/generated images back.
+---
+
+# AI2AI dispatch
+
+Route a task from Claude to a local IDE agent (Antigravity or Cursor) through the `ai2ai`
+MCP server. The IDE agent burns the user's **subscription** quota; Claude only pays for the
+small MCP calls. Repo: the `ai2ai` project (this bridge + extension), typically checked out
+at a path like `C:\path\to\ai2ai`.
+
+## Preconditions (verify before promising hands-free)
+
+1. The `ai2ai` MCP server is registered (tools `mcp__ai2ai__*` present). If missing, it needs
+   re-adding in an interactive session: `claude mcp add ai2ai -- node "C:\path\to\ai2ai\bridge\dist\index.js"`.
+2. The target IDE is **open**, with the `ai2ai` extension installed and `ai2ai.target` set to
+   that IDE. If the IDE is closed, the task sits queued until it opens — tell the user.
+3. For **hands-free** completion the IDE must have a **workspace folder open** (see below).
+
+## Dispatch flow
+
+0. **Open the IDE on the current session's project folder first:**
+   `open_ide_workspace { target, workspace: <the cwd / project root you are working in> }`.
+   This makes the agent operate in the same repo you are, and makes its writes in-workspace so
+   there is no out-of-workspace approval prompt. The tool checks the extension's window
+   heartbeats first: if a live window is already open on that exact folder it returns
+   `alreadyOpen: true` and launches nothing (dispatch immediately); otherwise it launches the
+   IDE — wait a few seconds for the window before dispatching.
+1. `dispatch_task { target: "antigravity"|"cursor", prompt, mode: "agent", workspace }`
+   — pass the **same `workspace`** you opened in step 0. Always use `mode: "agent"` for hands-free
+   (only agent mode has the file tools the completion protocol needs). Returns a `taskId`.
+2. `wait_for_task { taskId, timeoutSeconds }` — blocks until done/failed. On a timeout it
+   returns the current state; just call it again, do **not** re-dispatch (that double-queues).
+3. `get_task_result { taskId }` — read `result.summary` and `result.artifacts` (absolute paths).
+4. `read_task_artifact { taskId, path? }` — pull a generated file back; images return inline
+   so you can view them. Omit `path` for the first artifact.
+
+## How hands-free actually works (and its one requirement)
+
+The dispatched prompt carries a completion protocol: the agent writes its summary + any files
+into a folder, and the extension auto-completes the task from that summary — no popup, no typed
+summary. Antigravity prompts on any agent write **outside the open workspace**, so the extension
+targets an in-workspace staging folder (`<workspace>/.ai2ai/<taskId>/`) and then relocates
+artifacts to `~/.ai2ai/results/`. Therefore:
+
+- **A folder must be open in the IDE** or the agent write falls back to `~/.ai2ai` and prompts once.
+- If the open repo **gitignores `.ai2ai`**, Antigravity's separate GITIGNORED guard prompts —
+  un-ignore it, pick a repo that doesn't, or the user enables Turbo mode in the agent panel.
+- The bridge's Antigravity delivery command needs a **one-time "allow" click** the first time
+  in a fresh IDE install; after that it's silent.
+
+## Image generation specifics
+
+Antigravity's Gemini image output is **non-deterministic in size and format** — it often ignores
+a requested 512×512 / PNG and returns ~1024×1024, frequently JPEG-encoded even when the filename
+ends in `.png`. So:
+
+- **Prompt subject + style, not dimensions/format.** e.g. "minimalist flat-design green owl head,
+  solid white background, no text". Don't waste tokens specifying size/encoding it will ignore.
+- **Do** name the output file in the prompt (e.g. "save it as owl.png") — the filename is honored
+  even if the encoding isn't.
+- Expect the artifact under `result.artifacts`; view it with `read_task_artifact`.
+
+## Failure / stuck handling
+
+- Agent-reported failure: the result summary's first line is `FAILED: <reason>` and the task is
+  marked `failed`.
+- Stuck-task timeout: if no result file appears within `ai2ai.taskTimeoutMs` (default 600000 =
+  10 min, measured from claim; 0 disables), the extension auto-fails the task with a timeout error
+  and advances the queue. For a genuinely long task, raise that setting or the task will be failed
+  mid-run. A result file (even mid-write) suppresses the timeout, so a finishing agent is never killed.
+- Manual recovery is still available (the IDE's "AI2AI: Mark Active Task Complete/Failed" command),
+  and `cancel_task` cancels a task before the IDE picks it up.
+- One task runs at a time per IDE; extra dispatches queue by priority then creation time.
