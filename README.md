@@ -226,3 +226,7 @@ cd extension && npm run watch
 - [ ] Cursor hooks for automatic completion detection
 - [ ] Stable auto-submit when IDE exposes a public API
 - [ ] Task routing rules (Android -> Antigravity, web -> Cursor)
+
+## License
+
+Apache-2.0 - see [LICENSE](LICENSE). (c) 2026 Klinck Software LLC.

@@ -3,11 +3,11 @@
   "displayName": "AI2AI Bridge",
   "description": "Receive coding tasks from Claude and inject them into Cursor or Antigravity agent chat",
   "version": "0.8.0",
-  "publisher": "local",
-  "license": "MIT",
+  "publisher": "klincksoftware",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/local/ai2ai"
+    "url": "https://github.com/KlinckSoftware/ai2ai"
   },
   "engines": {
     "vscode": "^1.90.0"
