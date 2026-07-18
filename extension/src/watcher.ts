@@ -208,7 +208,20 @@ export function setActiveTask(task: Task | null): void {
  * stale-claim sweep to resolve, so two windows never fight over one task.
  * A legacy task (no claimedBy, from before this field existed) is still
  * surfaced, but only via the confirmation dialog, never silently re-injected.
+ *
+ * Matching must include the TASK's own workspace, not just claimedBy: the
+ * normal resume flow is claim → openWorkspace() → window reload, which gives
+ * this window a new pid/windowId and a different workspace than the one the
+ * claim was stamped in. Paths compare case-insensitively (Windows drive
+ * letters arrive as both "c:\" and "C:\").
  */
+function samePath(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  const norm = (p: string): string =>
+    path.normalize(p).replace(/[\\/]+$/, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
 async function resumeOrProcess(): Promise<void> {
   const root = resolveQueueRoot();
   const target = resolveTarget();
@@ -217,7 +230,11 @@ async function resumeOrProcess(): Promise<void> {
 
   const running = await findRunningTask(root, target, undefined, (task) => {
     if (!task.claimedBy) return true; // legacy — surfaced via dialog only, below
-    return task.claimedBy.windowId === myWindowId || task.claimedBy.workspaceRoot === wsRoot;
+    return (
+      task.claimedBy.windowId === myWindowId ||
+      samePath(task.claimedBy.workspaceRoot, wsRoot) ||
+      samePath(task.workspace, wsRoot)
+    );
   });
 
   if (!running) {
