@@ -217,9 +217,7 @@ export function setActiveTask(task: Task | null): void {
  */
 function samePath(a: string | undefined, b: string | undefined): boolean {
   if (!a || !b) return false;
-  const norm = (p: string): string =>
-    path.normalize(p).replace(/[\\/]+$/, "").toLowerCase();
-  return norm(a) === norm(b);
+  return normalizePath(a).toLowerCase() === normalizePath(b).toLowerCase();
 }
 
 async function resumeOrProcess(): Promise<void> {
@@ -561,7 +559,14 @@ function normalizePath(p: string): string {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-/** Returns true when a same-window reload was triggered. */
+/**
+ * Returns true when a same-window reload was triggered.
+ *
+ * Opens without asking: dispatching a task to this workspace IS the consent
+ * (ai2ai.autoOpenWorkspace=false is the opt-out, checked by the caller).
+ * The old Open/Stay Here prompt blocked hands-free operation and got
+ * re-triggered by every poll tick, stacking duplicate toasts.
+ */
 async function openWorkspace(workspacePath: string): Promise<boolean> {
   const uri = vscode.Uri.file(workspacePath);
   const current = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -570,17 +575,9 @@ async function openWorkspace(workspacePath: string): Promise<boolean> {
     return false;
   }
 
-  const answer = await vscode.window.showInformationMessage(
-    `AI2AI wants to open workspace: ${workspacePath}`,
-    "Open",
-    "Stay Here"
-  );
-
-  if (answer === "Open") {
-    await vscode.commands.executeCommand("vscode.openFolder", uri, false);
-    return true;
-  }
-  return false;
+  void vscode.window.showInformationMessage(`AI2AI: opening task workspace ${workspacePath}`);
+  await vscode.commands.executeCommand("vscode.openFolder", uri, false);
+  return true;
 }
 
 export async function refreshActiveTaskFromDisk(): Promise<void> {
