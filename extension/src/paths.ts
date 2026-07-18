@@ -57,6 +57,11 @@ export function stagingArtifactsDir(workspaceRoot: string, id: string): string {
   return path.join(stagingRoot(workspaceRoot, id), "artifacts");
 }
 
+/** Per-task staging folder for input images (copied in so the IDE agent can view them). */
+export function stagingInputsDir(workspaceRoot: string, id: string): string {
+  return path.join(stagingRoot(workspaceRoot, id), "inputs");
+}
+
 export function taskPath(dir: string, id: string): string {
   return path.join(dir, `${id}.json`);
 }

@@ -30,13 +30,25 @@ export interface ReportTargets {
   artifactsFolder: string;
 }
 
-function buildPromptBody(prompt: string, context?: TaskContext, report?: ReportTargets): string {
+function buildPromptBody(
+  prompt: string,
+  context?: TaskContext,
+  report?: ReportTargets,
+  imageRefs?: string[]
+): string {
   const parts = [prompt];
 
   if (context?.files?.length) {
     parts.push("", "Referenced files:");
     for (const file of context.files) {
       parts.push(`- @${file}`);
+    }
+  }
+
+  if (imageRefs?.length) {
+    parts.push("", "Attached images — open and VIEW each with your file viewing tool before responding:");
+    for (const ref of imageRefs) {
+      parts.push(`- ${ref}`);
     }
   }
 
@@ -72,10 +84,11 @@ export async function injectPrompt(
   target: TaskTarget,
   context?: TaskContext,
   autoSubmit = false,
-  report?: ReportTargets
+  report?: ReportTargets,
+  imageRefs?: string[]
 ): Promise<InjectResult> {
   const config = vscode.workspace.getConfiguration("ai2ai");
-  const body = buildPromptBody(prompt, context, report);
+  const body = buildPromptBody(prompt, context, report, imageRefs);
   const result: InjectResult = { chatOpened: false, pasted: false, submitted: false };
 
   // The prompt always lands on the clipboard so the user can paste manually

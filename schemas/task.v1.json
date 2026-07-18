@@ -13,6 +13,7 @@
       "type": "object",
       "properties": {
         "files": { "type": "array", "items": { "type": "string" } },
+        "images": { "type": "array", "items": { "type": "string" } },
         "branch": { "type": "string" },
         "notes": { "type": "string" }
       },

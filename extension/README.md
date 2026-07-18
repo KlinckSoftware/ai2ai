@@ -138,6 +138,19 @@ back: the agent saves the file into the task's artifacts folder; on completion i
 path appears in `get_task_result` -> `artifacts`, and `read_task_artifact` returns the image
 inline.
 
+To let the agent *see* local images (not just produce them), a dispatched task can carry
+`context.images` — absolute local paths. Before injecting the prompt, the extension copies
+each one into the task's in-workspace staging folder at `<workspace>/.ai2ai/<taskId>/inputs/`
+(basename collisions get a `1-`, `2-`, ... prefix on the second and later occurrence) and adds
+an "Attached images" block to the prompt with one `@<workspace-relative path>` line per image.
+Antigravity's Gemini agent opens `@`-referenced workspace paths with its file-viewing tool and
+reads the pixels inline — this is the same mechanism used for `context.files`, just pointed at
+copied images instead of existing repo files. If a source image fails to copy it is skipped and
+noted as `(unavailable: <basename>)` rather than failing the task. If no workspace folder is
+open, the extension falls back to referencing the original absolute path directly (may trigger
+Antigravity's out-of-workspace approval prompt). The staged `inputs/` folder is cleaned up along
+with the rest of the per-task staging folder (see above and the orphan sweep).
+
 ## Workspace switching
 
 If a task carries a `workspace` and it differs from the current one, the extension asks before

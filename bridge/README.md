@@ -56,12 +56,20 @@ Queue order: `high` priority first, then `normal`, then `low`; ties broken by `c
   "workspace": "C:\\path\\to\\your-project",
   "context": {
     "files": ["app/src/Foo.kt"],
+    "images": ["C:\\path\\to\\screenshot.png"],
     "branch": "main"
   },
   "mode": "agent",
   "priority": "normal"
 }
 ```
+
+`context.images` takes absolute local paths (extension must be one of `dispatch_task` accepts —
+png/jpg/jpeg/gif/webp/bmp/svg). Each path is validated to exist before the task is queued. The
+extension stages copies into the task's in-workspace `inputs/` folder and references them with
+`@<relative path>` in the injected prompt, which Antigravity's Gemini agent opens and views as
+pixels via its file-viewing tool — the same mechanism `context.files` uses, just for images the
+agent didn't already have in the repo.
 
 The full task shape (required fields, enums, status values) is the JSON Schema at
 [schemas/task.v1.json](../schemas/task.v1.json).

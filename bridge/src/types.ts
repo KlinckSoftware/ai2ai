@@ -5,6 +5,8 @@ export type TaskMode = "agent" | "ask" | "plan";
 
 export interface TaskContext {
   files?: string[];
+  /** Absolute local paths of image files to attach; staged into the task workspace so the IDE agent can view them. */
+  images?: string[];
   branch?: string;
   notes?: string;
 }

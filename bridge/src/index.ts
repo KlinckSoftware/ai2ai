@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { access, readFile, readdir, stat } from "node:fs/promises";
 import { basename, extname, join, normalize } from "node:path";
 import { z } from "zod";
 import { WINDOWS_DIR } from "./paths.js";
@@ -93,6 +93,12 @@ const server = new McpServer({
 const contextSchema = z
   .object({
     files: z.array(z.string()).optional(),
+    images: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "Absolute local paths of image files to attach; they are staged into the task workspace so the IDE agent can view them"
+      ),
     branch: z.string().optional(),
     notes: z.string().optional(),
   })
@@ -116,6 +122,38 @@ server.registerTool(
     inputSchema: dispatchSchema,
   },
   async (input) => {
+    const images = input.context?.images ?? [];
+    for (const imagePath of images) {
+      const ext = extname(imagePath).toLowerCase();
+      if (!(ext in IMAGE_MIME)) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({
+                ok: false,
+                error: `Unsupported image extension "${ext || "(none)"}" for ${imagePath}. Supported: ${Object.keys(IMAGE_MIME).join(", ")}`,
+              }),
+            },
+          ],
+          isError: true,
+        };
+      }
+      try {
+        await access(imagePath);
+      } catch {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({ ok: false, error: `Image file not found: ${imagePath}` }),
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
+
     const task = await dispatchTask(input);
     return {
       content: [

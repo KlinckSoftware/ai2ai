@@ -28,6 +28,7 @@ import {
   resultFilePath as resultPathFor,
   stagingArtifactsDir,
   stagingBaseDir,
+  stagingInputsDir,
   stagingResultFile,
 } from "./paths";
 import type { Task } from "./types";
@@ -94,6 +95,57 @@ function reportTargetsFor(root: string, task: Task): ReportTargets | undefined {
   }
 
   return { resultFile: activeReport.resultFile, artifactsFolder: activeReport.artifactsFolder };
+}
+
+/**
+ * Copy the task's requested images into the in-workspace staging inputs/ folder and
+ * return `@<workspace-relative path>` references for the injected prompt. A source
+ * file that fails to copy is skipped (not fatal) and reported as unavailable instead.
+ * Basename collisions get a numeric prefix (`1-`, `2-`, ...) on the second and later
+ * occurrence only.
+ */
+async function stageImages(wsRoot: string, taskId: string, images: string[]): Promise<string[]> {
+  const inputsDir = stagingInputsDir(wsRoot, taskId);
+  await fs.mkdir(inputsDir, { recursive: true });
+
+  const refs: string[] = [];
+  const seenCount = new Map<string, number>();
+  for (const src of images) {
+    const base = path.basename(src);
+    const count = seenCount.get(base) ?? 0;
+    seenCount.set(base, count + 1);
+    const destName = count === 0 ? base : `${count}-${base}`;
+    const dest = path.join(inputsDir, destName);
+    try {
+      await fs.copyFile(src, dest);
+      const rel = path.relative(wsRoot, dest).split(path.sep).join("/");
+      refs.push(`@${rel}`);
+    } catch {
+      refs.push(`(unavailable: ${base})`);
+    }
+  }
+  return refs;
+}
+
+/**
+ * Build the `@path` references threaded into the injected prompt for a task's
+ * requested images. Stages them into the workspace when one is open (so the IDE
+ * agent's file viewer can load them without an approval prompt); otherwise falls
+ * back to referencing the original absolute path directly (degraded mode — may
+ * trigger the IDE's out-of-workspace approval).
+ */
+async function buildImageRefs(
+  wsRoot: string | undefined,
+  taskId: string,
+  images: string[] | undefined
+): Promise<string[] | undefined> {
+  if (!images || images.length === 0) {
+    return undefined;
+  }
+  if (!wsRoot) {
+    return images.map((img) => `@${img}`);
+  }
+  return stageImages(wsRoot, taskId, images);
 }
 
 export function startWatcher(context: vscode.ExtensionContext): void {
@@ -249,12 +301,14 @@ async function resumeOrProcess(): Promise<void> {
     if (report) {
       await ensureReportDirs(report.resultFile, report.artifactsFolder);
     }
+    const imageRefs = await buildImageRefs(wsRoot, running.id, running.context?.images);
     const result = await injectPrompt(
       running.prompt,
       target,
       running.context,
       config.get<boolean>("autoSubmit", false),
-      report
+      report,
+      imageRefs
     );
     showTaskNotification(running, result);
   } else {
@@ -270,12 +324,14 @@ async function resumeOrProcess(): Promise<void> {
       if (report) {
         await ensureReportDirs(report.resultFile, report.artifactsFolder);
       }
+      const imageRefs = await buildImageRefs(wsRoot, running.id, running.context?.images);
       const result = await injectPrompt(
         running.prompt,
         target,
         running.context,
         config.get<boolean>("autoSubmit", false),
-        report
+        report,
+        imageRefs
       );
       showTaskNotification(running, result);
     } else if (action === "Mark Complete") {
@@ -335,12 +391,14 @@ export async function processQueue(): Promise<void> {
       await ensureReportDirs(report.resultFile, report.artifactsFolder);
     }
 
+    const imageRefs = await buildImageRefs(currentWorkspaceRoot(), claimed.id, claimed.context?.images);
     const result = await injectPrompt(
       claimed.prompt,
       target,
       claimed.context,
       config.get<boolean>("autoSubmit", false),
-      report
+      report,
+      imageRefs
     );
 
     showTaskNotification(claimed, result);
