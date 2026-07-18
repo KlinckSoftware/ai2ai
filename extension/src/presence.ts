@@ -33,7 +33,10 @@ async function writeHeartbeat(): Promise<void> {
   };
   try {
     await fs.mkdir(windowsDir(root), { recursive: true });
-    await fs.writeFile(windowFilePath(root, windowId), JSON.stringify(payload, null, 2), "utf8");
+    const filePath = windowFilePath(root, windowId);
+    const tmpPath = `${filePath}.${process.pid}.tmp`;
+    await fs.writeFile(tmpPath, JSON.stringify(payload, null, 2), "utf8");
+    await fs.rename(tmpPath, filePath);
   } catch {
     // Non-fatal — presence is only an optimization for open_ide_workspace.
   }

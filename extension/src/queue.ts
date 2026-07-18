@@ -22,9 +22,20 @@ async function readTask(filePath: string): Promise<Task | null> {
   }
 }
 
+/**
+ * Write JSON so a reader never observes a half-written file: write to a
+ * pid-scoped temp file in the same directory, then rename over the target
+ * (rename is atomic on the same filesystem/volume).
+ */
+async function writeJsonAtomic(filePath: string, obj: unknown): Promise<void> {
+  const tmpPath = `${filePath}.${process.pid}.tmp`;
+  await fs.writeFile(tmpPath, JSON.stringify(obj, null, 2), "utf8");
+  await fs.rename(tmpPath, filePath);
+}
+
 async function writeTask(dir: string, task: Task): Promise<void> {
   await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(taskPath(dir, task.id), JSON.stringify(task, null, 2), "utf8");
+  await writeJsonAtomic(taskPath(dir, task.id), task);
 }
 
 export async function listQueuedTasks(root: string, target: TaskTarget): Promise<Task[]> {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { access, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AI2AI_ROOT,
@@ -42,9 +42,20 @@ async function readTaskFile(path: string): Promise<Task | null> {
   }
 }
 
+/**
+ * Write JSON so a reader never observes a half-written file: write to a
+ * pid-scoped temp file in the same directory, then rename over the target
+ * (rename is atomic on the same filesystem/volume).
+ */
+async function writeJsonAtomic(filePath: string, obj: unknown): Promise<void> {
+  const tmpPath = `${filePath}.${process.pid}.tmp`;
+  await writeFile(tmpPath, JSON.stringify(obj, null, 2), "utf8");
+  await rename(tmpPath, filePath);
+}
+
 async function writeTask(task: Task, dir: string): Promise<void> {
   await mkdir(dir, { recursive: true });
-  await writeFile(taskFilePath(dir, task.id), JSON.stringify(task, null, 2), "utf8");
+  await writeJsonAtomic(taskFilePath(dir, task.id), task);
 }
 
 async function findTaskFile(id: string): Promise<{ task: Task; path: string; dir: string } | null> {
@@ -100,6 +111,82 @@ export async function getTaskResult(id: string): Promise<Task | null> {
     return { ...found.task };
   }
   return found.task;
+}
+
+export type ListTasksStatus = Task["status"] | "all";
+
+export interface ListTasksOptions {
+  status?: ListTasksStatus;
+  sinceHours?: number;
+  limit?: number;
+}
+
+export interface TaskSummary {
+  id: string;
+  target: Task["target"];
+  status: Task["status"];
+  promptPreview: string;
+  createdAt: string;
+  claimedAt?: string;
+  completedAt?: string;
+  workspace?: string;
+}
+
+function promptPreview(prompt: string): string {
+  return prompt.replace(/\s+/g, " ").trim().slice(0, 100);
+}
+
+/**
+ * List recent tasks across every state (queued/running/done/failed/cancelled)
+ * so a fresh session — with no prior chat transcript — can rediscover task
+ * ids by prompt/time instead of needing to already know them.
+ */
+export async function listTasks(opts: ListTasksOptions = {}): Promise<TaskSummary[]> {
+  await ensureDirs();
+  const status = opts.status ?? "all";
+  const sinceHours = opts.sinceHours ?? 24;
+  const limit = opts.limit ?? 20;
+  const cutoff = Date.now() - sinceHours * 60 * 60 * 1000;
+
+  const dirs = [
+    inboxForTarget("cursor"),
+    inboxForTarget("antigravity"),
+    RUNNING_DIR,
+    OUTBOX_DIR,
+    CANCELLED_DIR,
+  ];
+
+  const summaries: TaskSummary[] = [];
+  for (const dir of dirs) {
+    let entries: string[];
+    try {
+      entries = await readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.endsWith(".json")) continue;
+      const task = await readTaskFile(join(dir, entry));
+      if (!task) continue;
+      if (status !== "all" && task.status !== status) continue;
+      const createdMs = Date.parse(task.createdAt);
+      if (Number.isFinite(createdMs) && createdMs < cutoff) continue;
+
+      summaries.push({
+        id: task.id,
+        target: task.target,
+        status: task.status,
+        promptPreview: promptPreview(task.prompt),
+        createdAt: task.createdAt,
+        claimedAt: task.claimedAt,
+        completedAt: task.result?.completedAt,
+        workspace: task.workspace,
+      });
+    }
+  }
+
+  summaries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return summaries.slice(0, limit);
 }
 
 export async function listPending(target?: "cursor" | "antigravity"): Promise<Task[]> {
@@ -347,13 +434,50 @@ async function sweepRunningTasks(): Promise<void> {
   }
 }
 
+// --- Retention GC -----------------------------------------------------------
+// Finished/cancelled task records and their result artifacts accumulate
+// forever otherwise; prune anything old enough that nobody is still going to
+// ask about it.
+
+const RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+async function gcOldTasks(): Promise<void> {
+  for (const dir of [OUTBOX_DIR, CANCELLED_DIR]) {
+    let entries: string[];
+    try {
+      entries = await readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.endsWith(".json")) continue;
+      const filePath = join(dir, entry);
+      let mtimeMs: number;
+      try {
+        mtimeMs = (await stat(filePath)).mtimeMs;
+      } catch {
+        continue;
+      }
+      if (Date.now() - mtimeMs < RETENTION_MS) continue;
+
+      const id = entry.slice(0, -".json".length);
+      await unlink(filePath).catch(() => undefined);
+      await unlink(join(RESULTS_DIR, `${id}.result.md`)).catch(() => undefined);
+      await rm(join(RESULTS_DIR, `${id}.artifacts`), { recursive: true, force: true }).catch(
+        () => undefined
+      );
+    }
+  }
+}
+
 let lastSweepAt = 0;
 const SWEEP_THROTTLE_MS = 30_000;
 
 /**
- * Fail running tasks whose claiming window has gone dark, and prune stale
- * window heartbeats. Safe to call often — throttled to once per
- * SWEEP_THROTTLE_MS unless `force` is set (used for the startup call).
+ * Fail running tasks whose claiming window has gone dark, prune stale window
+ * heartbeats, and garbage-collect old finished/cancelled task records. Safe to
+ * call often — throttled to once per SWEEP_THROTTLE_MS unless `force` is set
+ * (used for the startup call).
  */
 export async function sweepStale(opts?: { force?: boolean }): Promise<void> {
   if (!opts?.force && Date.now() - lastSweepAt < SWEEP_THROTTLE_MS) {
@@ -364,4 +488,5 @@ export async function sweepStale(opts?: { force?: boolean }): Promise<void> {
   await ensureDirs();
   await sweepRunningTasks();
   await purgeStaleWindows();
+  await gcOldTasks();
 }

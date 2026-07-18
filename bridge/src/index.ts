@@ -13,6 +13,7 @@ import {
   getTaskResult,
   getTaskStatus,
   listPending,
+  listTasks,
   sweepStale,
 } from "./queue.js";
 
@@ -517,6 +518,41 @@ server.registerTool(
                 workspace: t.workspace,
                 createdAt: t.createdAt,
               })),
+            },
+            null,
+            2
+          ),
+        },
+      ],
+    };
+  }
+);
+
+server.registerTool(
+  "list_tasks",
+  {
+    description:
+      "List recent tasks across every state (queued, running, done, failed, cancelled), newest first. Useful for a fresh session with no prior chat transcript to rediscover a taskId by prompt text or time instead of needing to already know it.",
+    inputSchema: z.object({
+      status: z
+        .enum(["queued", "running", "done", "failed", "cancelled", "all"])
+        .optional()
+        .describe("Filter by status (default: all)"),
+      sinceHours: z.number().optional().describe("Only include tasks created within this many hours (default: 24)"),
+      limit: z.number().optional().describe("Max tasks to return (default: 20)"),
+    }),
+  },
+  async ({ status, sinceHours, limit }) => {
+    const tasks = await listTasks({ status, sinceHours, limit });
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify(
+            {
+              ok: true,
+              count: tasks.length,
+              tasks,
             },
             null,
             2
