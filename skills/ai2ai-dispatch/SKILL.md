@@ -22,7 +22,11 @@ at a path like `C:\path\to\ai2ai`.
    re-adding in an interactive session: `claude mcp add ai2ai -- node "C:\path\to\ai2ai\bridge\dist\index.js"`.
 2. The target IDE is **open**, with the `ai2ai` extension installed and `ai2ai.target` set to
    that IDE. If the IDE is closed, the task sits queued until it opens — tell the user.
-3. For **hands-free** completion the IDE must have a **workspace folder open** (see below).
+3. Hands-free completion needs a **workspace folder** — but the extension **auto-opens the
+   task's workspace with no confirmation click** (opt-out: `ai2ai.autoOpenWorkspace=false`), so
+   a live window on the wrong folder is fine; dispatch and it switches itself.
+4. After sideloading a new extension VSIX, **already-open IDE windows keep running the old
+   version** — restart/reload the window or the update silently doesn't apply.
 
 ## Dispatch flow
 
@@ -36,6 +40,11 @@ at a path like `C:\path\to\ai2ai`.
 1. `dispatch_task { target: "antigravity"|"cursor", prompt, mode: "agent", workspace }`
    — pass the **same `workspace`** you opened in step 0. Always use `mode: "agent"` for hands-free
    (only agent mode has the file tools the completion protocol needs). Returns a `taskId`.
+   To let the agent SEE local images (screenshots, mockups, photos), add
+   `context: { images: ["<absolute path>", ...] }` — the bridge validates them, the extension
+   copies them into the task's in-workspace staging `inputs/` folder, and the injected prompt
+   references them as `@paths`, which the Antigravity agent's file viewer loads as actual pixels
+   (empirically verified). Supported: png/jpg/jpeg/gif/webp.
 2. `wait_for_task { taskId, timeoutSeconds }` — blocks until done/failed. On a timeout it
    returns the current state; just call it again, do **not** re-dispatch (that double-queues).
 3. `get_task_result { taskId }` — read `result.summary` and `result.artifacts` (absolute paths).
@@ -79,3 +88,16 @@ ends in `.png`. So:
 - Manual recovery is still available (the IDE's "AI2AI: Mark Active Task Complete/Failed" command),
   and `cancel_task` cancels a task before the IDE picks it up.
 - One task runs at a time per IDE; extra dispatches queue by priority then creation time.
+
+## Crash / restart resilience (self-healing — don't hand-fix state)
+
+- Every claim is stamped with `claimedBy` (window id / workspace / pid). If the claiming IDE
+  window dies (crash, kill, PC reboot), the bridge's stale-claim sweep auto-fails the task
+  ~1–2 min later with a `Swept: claiming window ... is gone` error — just re-dispatch. No more
+  tasks stuck in `running` forever; no need to touch `~/.ai2ai` by hand.
+- The bridge process self-exits within seconds when its parent (the MCP host) dies — no orphan
+  `node` process to kill after a hard restart.
+- Fresh session lost the taskId? `list_tasks { status?, sinceHours?, limit? }` lists recent
+  tasks across every state with prompt previews — recover ids without the old transcript.
+- Finished/cancelled task records and their artifacts are garbage-collected after **7 days** —
+  pull artifacts you care about before then.
