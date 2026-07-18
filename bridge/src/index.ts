@@ -570,6 +570,38 @@ server.registerTool(
 async function main(): Promise<void> {
   const transport = new StdioServerTransport();
   await server.connect(transport);
+
+  // The bridge is spawned as a child of the MCP host (Claude Code / Cursor /
+  // Antigravity). If that parent dies without the child noticing (crash,
+  // kill -9, forced restart), the stdio transport never fires a close event
+  // on some platforms — poll parent liveness directly so we don't linger as
+  // an orphan process holding stale claims.
+  const parentPid = process.ppid;
+  const parentLivenessTimer = setInterval(() => {
+    try {
+      process.kill(parentPid, 0);
+    } catch {
+      process.exit(0);
+    }
+  }, 3000);
+  parentLivenessTimer.unref();
+
+  // Belt-and-suspenders: exit promptly if stdin closes (parent disconnected)
+  // even on platforms/transports where the liveness poll above is redundant.
+  process.stdin.on("end", () => process.exit(0));
+  process.stdin.on("close", () => process.exit(0));
+
+  const shutdown = (): void => {
+    void Promise.race([
+      server.close().catch(() => {
+        // Ignore close errors — we're exiting regardless.
+      }),
+      new Promise<void>((resolve) => setTimeout(resolve, 1000)),
+    ]).finally(() => process.exit(0));
+  };
+
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }
 
 main().catch((error) => {
