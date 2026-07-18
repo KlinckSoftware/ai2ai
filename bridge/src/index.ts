@@ -13,6 +13,7 @@ import {
   getTaskResult,
   getTaskStatus,
   listPending,
+  sweepStale,
 } from "./queue.js";
 
 // A window heartbeat is considered live if refreshed within this window.
@@ -498,6 +499,7 @@ server.registerTool(
     }),
   },
   async ({ target }) => {
+    await sweepStale();
     const tasks = await listPending(target);
     return {
       content: [
@@ -568,6 +570,8 @@ server.registerTool(
 );
 
 async function main(): Promise<void> {
+  await sweepStale({ force: true });
+
   const transport = new StdioServerTransport();
   await server.connect(transport);
 

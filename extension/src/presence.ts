@@ -9,6 +9,11 @@ const HEARTBEAT_MS = 5000;
 // One id per window/session so multiple windows don't collide.
 const windowId = `${process.pid}-${Math.abs(hashString(os.hostname() + process.pid))}`;
 
+/** This window's stable id, used to claim tasks and to key windows/<id>.json. */
+export function getWindowId(): string {
+  return windowId;
+}
+
 function hashString(s: string): number {
   let h = 0;
   for (let i = 0; i < s.length; i++) {

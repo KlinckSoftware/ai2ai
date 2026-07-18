@@ -10,6 +10,7 @@ import {
   resolveQueueRoot,
   resolveTarget,
 } from "./queue";
+import { getWindowId } from "./presence";
 import {
   cleanupStaging,
   collectArtifacts,
@@ -201,11 +202,23 @@ export function setActiveTask(task: Task | null): void {
  * On activation: adopt any task already in running/ for our target.
  * Handles the window reload caused by opening a task workspace — the claim
  * survived on disk but the in-memory state and pending inject were lost.
+ *
+ * Workspace-aware: a running task claimed by a DIFFERENT window/workspace
+ * (per claimedBy) is never adopted here — it's left alone for the bridge's
+ * stale-claim sweep to resolve, so two windows never fight over one task.
+ * A legacy task (no claimedBy, from before this field existed) is still
+ * surfaced, but only via the confirmation dialog, never silently re-injected.
  */
 async function resumeOrProcess(): Promise<void> {
   const root = resolveQueueRoot();
   const target = resolveTarget();
-  const running = await findRunningTask(root, target);
+  const wsRoot = currentWorkspaceRoot();
+  const myWindowId = getWindowId();
+
+  const running = await findRunningTask(root, target, undefined, (task) => {
+    if (!task.claimedBy) return true; // legacy — surfaced via dialog only, below
+    return task.claimedBy.windowId === myWindowId || task.claimedBy.workspaceRoot === wsRoot;
+  });
 
   if (!running) {
     await processQueue();
@@ -215,7 +228,7 @@ async function resumeOrProcess(): Promise<void> {
   activeTask = running;
   const claimedAgo = running.claimedAt ? Date.now() - Date.parse(running.claimedAt) : Infinity;
 
-  if (claimedAgo < RESUME_INJECT_WINDOW_MS) {
+  if (running.claimedBy && claimedAgo < RESUME_INJECT_WINDOW_MS) {
     const config = vscode.workspace.getConfiguration("ai2ai");
     const report = reportTargetsFor(root, running);
     if (report) {

@@ -28,6 +28,17 @@
     "createdAt": { "type": "string", "format": "date-time" },
     "updatedAt": { "type": "string", "format": "date-time" },
     "claimedAt": { "type": "string", "format": "date-time" },
+    "claimedBy": {
+      "type": "object",
+      "required": ["windowId", "pid", "pidStartTime"],
+      "properties": {
+        "windowId": { "type": "string" },
+        "workspaceRoot": { "type": "string" },
+        "pid": { "type": "number" },
+        "pidStartTime": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
     "result": {
       "type": "object",
       "required": ["summary", "completedAt"],

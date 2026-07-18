@@ -2,7 +2,12 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { getQueueRoot, inboxDir, outboxDir, runningDir, taskPath } from "./paths";
+import { getWindowId } from "./presence";
 import type { Task, TaskTarget } from "./types";
+
+function currentWorkspaceRoot(): string | undefined {
+  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+}
 
 function now(): string {
   return new Date().toISOString();
@@ -56,6 +61,12 @@ export async function claimTask(root: string, task: Task): Promise<Task | null> 
     status: "running",
     claimedAt: now(),
     updatedAt: now(),
+    claimedBy: {
+      windowId: getWindowId(),
+      workspaceRoot: currentWorkspaceRoot(),
+      pid: process.pid,
+      pidStartTime: Math.round(Date.now() - process.uptime() * 1000),
+    },
   };
 
   const running = runningDir(root);
@@ -78,6 +89,20 @@ export async function completeTask(
   error?: string,
   artifacts?: string[]
 ): Promise<Task> {
+  const running = taskPath(runningDir(root), task.id);
+  const outbox = outboxDir(root);
+
+  // Double-completion guard: if the running/ file is already gone, someone
+  // else (a concurrent auto-complete tick, manual Mark Complete/Failed, or the
+  // bridge's stale-claim sweep) already completed this task. Return the
+  // existing outbox record quietly instead of clobbering it.
+  try {
+    await fs.access(running);
+  } catch {
+    const existing = await readTask(taskPath(outbox, task.id));
+    if (existing) return existing;
+  }
+
   const updated: Task = {
     ...task,
     status: failed ? "failed" : "done",
@@ -90,14 +115,15 @@ export async function completeTask(
     },
   };
 
-  const running = taskPath(runningDir(root), task.id);
-  const outbox = outboxDir(root);
   await fs.mkdir(outbox, { recursive: true });
 
   try {
     await fs.unlink(running);
   } catch {
-    // Task may not be in running if state was adjusted manually
+    // Race: file vanished between the access() check and unlink above —
+    // already completed elsewhere. Report the existing outbox state if any.
+    const existing = await readTask(taskPath(outbox, task.id));
+    if (existing) return existing;
   }
 
   await writeTask(outbox, updated);
@@ -107,7 +133,8 @@ export async function completeTask(
 export async function findRunningTask(
   root: string,
   target: TaskTarget,
-  id?: string
+  id?: string,
+  filter?: (task: Task) => boolean
 ): Promise<Task | null> {
   const dir = runningDir(root);
   try {
@@ -121,9 +148,13 @@ export async function findRunningTask(
       if (!task || task.status !== "running" || task.target !== target) {
         continue;
       }
-      if (!id || task.id === id) {
-        return task;
+      if (id && task.id !== id) {
+        continue;
       }
+      if (filter && !filter(task)) {
+        continue;
+      }
+      return task;
     }
   } catch {
     return null;

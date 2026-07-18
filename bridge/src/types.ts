@@ -1,3 +1,4 @@
+// NOTE: hand-synced duplicate of ../../extension/src/types.ts and schemas/task.v1.json — change all three together.
 export type TaskTarget = "cursor" | "antigravity";
 export type TaskStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 export type TaskMode = "agent" | "ask" | "plan";
@@ -6,6 +7,15 @@ export interface TaskContext {
   files?: string[];
   branch?: string;
   notes?: string;
+}
+
+/** Identifies which IDE window claimed a task, for stale-claim liveness checks. */
+export interface TaskClaimedBy {
+  windowId: string;
+  workspaceRoot?: string;
+  pid: number;
+  /** Diagnostic only — liveness decisions key on window heartbeats, not pid. */
+  pidStartTime: number;
 }
 
 export interface TaskResult {
@@ -29,6 +39,7 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   claimedAt?: string;
+  claimedBy?: TaskClaimedBy;
   result?: TaskResult;
 }
 
