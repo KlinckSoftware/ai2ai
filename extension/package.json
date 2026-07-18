@@ -2,7 +2,7 @@
   "name": "ai2ai",
   "displayName": "AI2AI Bridge",
   "description": "Receive coding tasks from Claude and inject them into Cursor or Antigravity agent chat",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "klincksoftware",
   "license": "Apache-2.0",
   "repository": {
@@ -12,8 +12,12 @@
   "engines": {
     "vscode": "^1.90.0"
   },
-  "categories": ["Other"],
-  "activationEvents": ["onStartupFinished"],
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [
@@ -43,7 +47,10 @@
       "properties": {
         "ai2ai.target": {
           "type": "string",
-          "enum": ["cursor", "antigravity"],
+          "enum": [
+            "cursor",
+            "antigravity"
+          ],
           "default": "cursor",
           "description": "Which IDE inbox this instance watches"
         },
@@ -81,13 +88,17 @@
         },
         "ai2ai.chatOpenCommands": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "description": "Override the command IDs tried (in order) to open agent chat. Empty = built-in defaults for the configured target."
         },
         "ai2ai.submitCommands": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "description": "Override the command IDs tried (in order) to auto-submit the pasted prompt. Empty = built-in defaults."
         },
