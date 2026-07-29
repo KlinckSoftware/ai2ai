@@ -81,10 +81,11 @@ ends in `.png`. So:
 
 - Agent-reported failure: the result summary's first line is `FAILED: <reason>` and the task is
   marked `failed`.
-- Stuck-task timeout: if no result file appears within `ai2ai.taskTimeoutMs` (default 600000 =
-  10 min, measured from claim; 0 disables), the extension auto-fails the task with a timeout error
-  and advances the queue. For a genuinely long task, raise that setting or the task will be failed
-  mid-run. A result file (even mid-write) suppresses the timeout, so a finishing agent is never killed.
+- Stuck-task timeout is **idle-based**: `ai2ai.taskTimeoutMs` (default 600000 = 10 min; 0 disables)
+  measures agent INACTIVITY — no progress-file, artifact, or result writes — not total runtime.
+  The injected protocol tells the agent to append to a per-task progress file after each step, and
+  artifact/result writes count too, so long-but-active runs survive indefinitely while a genuinely
+  stalled agent still fails after the idle window.
 - Manual recovery is still available (the IDE's "AI2AI: Mark Active Task Complete/Failed" command),
   and `cancel_task` cancels a task before the IDE picks it up.
 - One task runs at a time per IDE; extra dispatches queue by priority then creation time.
