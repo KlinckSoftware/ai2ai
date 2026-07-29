@@ -25,10 +25,12 @@ import {
 } from "./results";
 import {
   artifactsDir as artifactsPathFor,
+  progressFilePath as progressPathFor,
   resultFilePath as resultPathFor,
   stagingArtifactsDir,
   stagingBaseDir,
   stagingInputsDir,
+  stagingProgressFile,
   stagingResultFile,
 } from "./paths";
 import type { Task } from "./types";
@@ -39,6 +41,7 @@ interface ActiveReport {
   id: string;
   resultFile: string;
   artifactsFolder: string;
+  progressFile: string;
   staged: boolean;
   workspaceRoot?: string;
 }
@@ -82,6 +85,7 @@ function reportTargetsFor(root: string, task: Task): ReportTargets | undefined {
       id: task.id,
       resultFile: stagingResultFile(wsRoot, task.id),
       artifactsFolder: stagingArtifactsDir(wsRoot, task.id),
+      progressFile: stagingProgressFile(wsRoot, task.id),
       staged: true,
       workspaceRoot: wsRoot,
     };
@@ -90,11 +94,16 @@ function reportTargetsFor(root: string, task: Task): ReportTargets | undefined {
       id: task.id,
       resultFile: resultPathFor(root, task.id),
       artifactsFolder: artifactsPathFor(root, task.id),
+      progressFile: progressPathFor(root, task.id),
       staged: false,
     };
   }
 
-  return { resultFile: activeReport.resultFile, artifactsFolder: activeReport.artifactsFolder };
+  return {
+    resultFile: activeReport.resultFile,
+    artifactsFolder: activeReport.artifactsFolder,
+    progressFile: activeReport.progressFile,
+  };
 }
 
 /**
@@ -523,10 +532,44 @@ async function checkActiveResult(): Promise<void> {
 }
 
 /**
- * Fail the active task if it has been running past ai2ai.taskTimeoutMs with no
- * result file — covers a stalled agent or a closed IDE that would otherwise
- * leave the task stuck in running/ forever. If a result file exists we defer to
- * checkActiveResult (the agent is finishing), so we never kill a completing task.
+ * Best-effort mtime lookup: a file's mtimeMs, or a directory's newest-entry
+ * mtimeMs (one level deep — enough to notice new/updated artifacts). Missing
+ * path or unreadable entry → undefined, never throws.
+ */
+async function latestMtime(p: string): Promise<number | undefined> {
+  try {
+    const s = await fs.stat(p);
+    if (s.isFile()) {
+      return s.mtimeMs;
+    }
+    if (s.isDirectory()) {
+      const entries = await fs.readdir(p, { withFileTypes: true });
+      let newest: number | undefined;
+      for (const entry of entries) {
+        try {
+          const entryStat = await fs.stat(path.join(p, entry.name));
+          if (newest === undefined || entryStat.mtimeMs > newest) {
+            newest = entryStat.mtimeMs;
+          }
+        } catch {
+          // Entry vanished mid-scan — skip
+        }
+      }
+      return newest;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Fail the active task if the agent has been IDLE past ai2ai.taskTimeoutMs —
+ * covers a stalled agent or a closed IDE that would otherwise leave the task
+ * stuck in running/ forever. Idle is measured from the most recent of: the
+ * claim timestamp, the progress-file heartbeat, artifact writes, or the result
+ * file — so a long-but-active agent run survives as long as it keeps writing
+ * to any of those, while a genuinely stalled one still fails.
  */
 async function checkActiveTimeout(): Promise<void> {
   if (completing || !activeTask || !autoCompleteEnabled() || activeTask.mode !== "agent") {
@@ -539,7 +582,7 @@ async function checkActiveTimeout(): Promise<void> {
   }
 
   const claimedAt = activeTask.claimedAt ? Date.parse(activeTask.claimedAt) : NaN;
-  if (!Number.isFinite(claimedAt) || Date.now() - claimedAt < timeoutMs) {
+  if (!Number.isFinite(claimedAt)) {
     return;
   }
 
@@ -547,23 +590,33 @@ async function checkActiveTimeout(): Promise<void> {
   const id = activeTask.id;
   const report = activeReport?.id === id ? activeReport : null;
   const resultFile = report?.resultFile ?? resultPathFor(root, id);
+  const artifactsFolder = report?.artifactsFolder ?? artifactsPathFor(root, id);
+  const progressFile = report?.progressFile ?? progressPathFor(root, id);
 
-  // A result file (even mid-write) means the agent is finishing — let it complete.
-  if (await statFile(resultFile)) {
+  const [progressMtime, artifactsMtime, resultMtime] = await Promise.all([
+    latestMtime(progressFile),
+    latestMtime(artifactsFolder),
+    latestMtime(resultFile),
+  ]);
+  const lastActivity = Math.max(claimedAt, progressMtime ?? 0, artifactsMtime ?? 0, resultMtime ?? 0);
+
+  const idleMs = Date.now() - lastActivity;
+  if (idleMs < timeoutMs) {
     return;
   }
 
   completing = true;
   try {
     const task = activeTask;
-    const seconds = Math.round(timeoutMs / 1000);
+    const idleSeconds = Math.round(idleMs / 1000);
+    const timeoutSeconds = Math.round(timeoutMs / 1000);
     const artifacts = await harvestArtifacts(root, id);
     await completeTask(
       root,
       task,
       "Task timed out",
       true,
-      `No result file after ${seconds}s — the agent stalled, never wrote the completion file, or the IDE was closed.`,
+      `No agent activity for ${idleSeconds}s (timeout ${timeoutSeconds}s): no progress-file, artifact, or result writes. The agent likely stalled or the run was abandoned. Re-dispatch if needed.`,
       artifacts
     );
 
@@ -572,7 +625,7 @@ async function checkActiveTimeout(): Promise<void> {
     pendingResult = null;
 
     void vscode.window.showWarningMessage(
-      `AI2AI task ${id.slice(0, 8)} timed out after ${seconds}s and was marked failed.`
+      `AI2AI task ${id.slice(0, 8)} timed out after ${idleSeconds}s of inactivity and was marked failed.`
     );
   } finally {
     completing = false;

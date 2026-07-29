@@ -79,7 +79,7 @@
           "type": "number",
           "default": 600000,
           "minimum": 0,
-          "description": "Auto-fail a running task if no result file appears within this many milliseconds (measured from claim). Prevents tasks getting stuck in running/ when an agent stalls or the IDE closes. Set 0 to disable."
+          "description": "Auto-fail a running task after this many milliseconds of agent INACTIVITY (no progress-file, artifact, or result writes since claim). 0 disables."
         },
         "ai2ai.queueRoot": {
           "type": "string",
