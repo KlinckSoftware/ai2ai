@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { access, readFile, readdir, stat } from "node:fs/promises";
 import { basename, extname, join, normalize } from "node:path";
 import { z } from "zod";
-import { WINDOWS_DIR } from "./paths.js";
+import { RUNNING_DIR, WINDOWS_DIR } from "./paths.js";
 import {
   cancelTask,
   dispatchTask,
@@ -16,6 +16,13 @@ import {
   listTasks,
   sweepStale,
 } from "./queue.js";
+import {
+  MODEL_ALIASES,
+  readCurrentModel,
+  resolveModel,
+  stateDbPath,
+  writeModel,
+} from "./model-pref.js";
 
 // A window heartbeat is considered live if refreshed within this window.
 const PRESENCE_FRESH_MS = 20_000;
@@ -264,6 +271,144 @@ server.registerTool(
             workspace,
             message: `Opening ${target} at ${workspace}. Wait a few seconds for the window, then dispatch_task with workspace set to the same path.`,
           }),
+        },
+      ],
+    };
+  }
+);
+
+const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** Force-close all windows of the target IDE so its state.vscdb unlocks for writing. */
+function killIde(target: "cursor" | "antigravity"): Promise<void> {
+  return new Promise((resolve) => {
+    let child;
+    if (process.platform === "win32") {
+      const image = target === "antigravity" ? "Antigravity IDE.exe" : "Cursor.exe";
+      child = spawn("taskkill", ["/F", "/T", "/IM", image], { stdio: "ignore" });
+    } else {
+      const pat = target === "antigravity" ? "[Aa]ntigravity" : "[Cc]ursor";
+      child = spawn("pkill", ["-f", pat], { stdio: "ignore" });
+    }
+    child.on("close", () => resolve());
+    child.on("error", () => resolve()); // no matching process is fine
+  });
+}
+
+/** Count running/ tasks for a target (guards set_model against killing a live run). */
+async function countRunningFor(target: "cursor" | "antigravity"): Promise<number> {
+  let entries: string[];
+  try {
+    entries = await readdir(RUNNING_DIR);
+  } catch {
+    return 0;
+  }
+  let n = 0;
+  for (const entry of entries) {
+    if (!entry.endsWith(".json")) continue;
+    try {
+      const raw = await readFile(join(RUNNING_DIR, entry), "utf8");
+      const t = JSON.parse(raw) as { target?: string; status?: string };
+      if (t.target === target && t.status === "running") n += 1;
+    } catch {
+      // skip unreadable
+    }
+  }
+  return n;
+}
+
+server.registerTool(
+  "set_model",
+  {
+    description:
+      "Set which model the Antigravity agent uses for future tasks. Writes the IDE's persisted model preference, so it applies to the picker and every NEW conversation (model is per-conversation, set once, then inherited — not a per-dispatch setting). This CLOSES all Antigravity windows to write safely; call open_ide_workspace (or dispatch_task) afterward to relaunch. Antigravity only. Accepts a friendly id (e.g. \"gemini-3.6-flash-high\", \"claude-opus-4.6\"), a placeholder name (\"M71\"), or a raw enum number.",
+    inputSchema: z.object({
+      target: z.enum(["cursor", "antigravity"]).describe("Only 'antigravity' is supported"),
+      model: z
+        .string()
+        .min(1)
+        .describe(`One of: ${Object.keys(MODEL_ALIASES).join(", ")} (or an Mnn / raw enum number)`),
+      force: z
+        .boolean()
+        .optional()
+        .describe("Proceed even if a task is currently running for this target (it will be interrupted)"),
+    }),
+  },
+  async ({ target, model, force }) => {
+    const fail = (error: string) => ({
+      content: [{ type: "text" as const, text: JSON.stringify({ ok: false, error }) }],
+      isError: true,
+    });
+
+    if (target !== "antigravity") {
+      return fail(
+        "set_model supports 'antigravity' only. Cursor stores its model selection differently and is not yet supported."
+      );
+    }
+
+    const resolved = resolveModel(model);
+    if (!resolved) {
+      return fail(
+        `Unknown model "${model}". Known ids: ${Object.keys(MODEL_ALIASES).join(", ")}. Or pass Mnn / a raw enum number.`
+      );
+    }
+
+    const dbPath = stateDbPath();
+    if (!dbPath) {
+      return fail(
+        "Could not locate Antigravity's state.vscdb (set AI2AI_ANTIGRAVITY_STATE_DB to its full path)."
+      );
+    }
+
+    if (!force) {
+      const running = await countRunningFor("antigravity");
+      if (running > 0) {
+        return fail(
+          `${running} task(s) currently running for antigravity — closing the IDE now would interrupt them. Wait for them to finish, or pass force: true.`
+        );
+      }
+    }
+
+    const previous = readCurrentModel(dbPath);
+
+    // The IDE locks the DB and rewrites its state on exit, so it must be closed
+    // before the write. Kill it, then retry the write while the lock clears.
+    await killIde("antigravity");
+
+    let wrote = false;
+    let lastErr = "";
+    for (let attempt = 0; attempt < 12 && !wrote; attempt++) {
+      await delay(attempt === 0 ? 1200 : 400);
+      try {
+        writeModel(dbPath, resolved.num);
+        wrote = true;
+      } catch (err) {
+        lastErr = err instanceof Error ? err.message : String(err);
+      }
+    }
+    if (!wrote) {
+      return fail(`Closed Antigravity but could not write the model preference: ${lastErr}`);
+    }
+
+    const verify = readCurrentModel(dbPath);
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify(
+            {
+              ok: true,
+              target: "antigravity",
+              model: resolved.label,
+              enum: resolved.num,
+              previousEnum: previous,
+              verified: verify === resolved.num,
+              message:
+                "Model set. Antigravity was closed to write it — call open_ide_workspace (or dispatch_task) to relaunch; the new model applies to every new conversation.",
+            },
+            null,
+            2
+          ),
         },
       ],
     };

@@ -65,6 +65,22 @@ artifacts to `~/.ai2ai/results/`. Therefore:
 - The bridge's Antigravity delivery command needs a **one-time "allow" click** the first time
   in a fresh IDE install; after that it's silent.
 
+## Selecting the model (Antigravity)
+
+`set_model { target: "antigravity", model }` chooses which model the agent uses. The model is
+**per-conversation, set once, then inherited** — it applies to the picker and every NEW
+conversation, NOT per dispatch. So call `set_model` once, then dispatch normally.
+
+- `model` accepts a friendly id (`gemini-3.6-flash-high`, `gemini-3.5-flash-medium`,
+  `gemini-3.1-pro-high`, `gemini-3.1-pro-low`, `claude-sonnet-4.6`, `claude-opus-4.6`, …), a
+  placeholder name (`M71`), or a raw enum number.
+- It works by writing Antigravity's persisted model preference in its global `state.vscdb`, which
+  **requires closing the IDE** (it locks the DB and rewrites state on exit). So `set_model`
+  **force-closes all Antigravity windows**, then you relaunch with `open_ide_workspace` (or the
+  next `dispatch_task`). Sequence: `set_model` → `open_ide_workspace` → `dispatch_task`.
+- It refuses if a task is running for the target (would interrupt it) unless `force: true`.
+- Antigravity only — Cursor stores its selection differently and is not supported.
+
 ## Image generation specifics
 
 Antigravity's Gemini image output is **non-deterministic in size and format** — it often ignores
