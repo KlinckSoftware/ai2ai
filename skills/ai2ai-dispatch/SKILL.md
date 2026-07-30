@@ -103,10 +103,13 @@ ends in `.png`. So:
 - Agent-reported failure: the result summary's first line is `FAILED: <reason>` and the task is
   marked `failed`.
 - Stuck-task timeout is **idle-based**: `ai2ai.taskTimeoutMs` (default 600000 = 10 min; 0 disables)
-  measures agent INACTIVITY — no progress-file, artifact, or result writes — not total runtime.
-  The injected protocol tells the agent to append to a per-task progress file after each step, and
-  artifact/result writes count too, so long-but-active runs survive indefinitely while a genuinely
-  stalled agent still fails after the idle window.
+  measures agent INACTIVITY — not total runtime. Liveness comes from **any file change in the
+  workspace** (a VSCode file-watcher sees the agent's real work: code edits, generated files,
+  in-workspace artifacts), plus artifact/result writes. So a long-but-active run survives
+  indefinitely while a genuinely stalled agent still fails after the idle window. No progress-file
+  or agent cooperation is needed — this is why hands-free runs never hit a command-approval prompt
+  for a heartbeat. Caveat: a task that reads/thinks for longer than the timeout **without writing
+  any file** can trip it — raise `taskTimeoutMs` for such runs.
 - Manual recovery is still available (the IDE's "AI2AI: Mark Active Task Complete/Failed" command),
   and `cancel_task` cancels a task before the IDE picks it up.
 - One task runs at a time per IDE; extra dispatches queue by priority then creation time.

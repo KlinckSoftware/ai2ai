@@ -28,11 +28,6 @@ export function resultFilePath(root: string, id: string): string {
   return path.join(resultsDir(root), `${id}.result.md`);
 }
 
-/** Queue-root fallback for the agent's idle-heartbeat progress file (no workspace open). */
-export function progressFilePath(root: string, id: string): string {
-  return path.join(resultsDir(root), `${id}.progress`);
-}
-
 /** Folder where the agent drops produced files (generated images, etc.). */
 export function artifactsDir(root: string, id: string): string {
   return path.join(resultsDir(root), `${id}.artifacts`);
@@ -56,11 +51,6 @@ export function stagingRoot(workspaceRoot: string, id: string): string {
 
 export function stagingResultFile(workspaceRoot: string, id: string): string {
   return path.join(stagingRoot(workspaceRoot, id), "result.md");
-}
-
-/** In-workspace staging sibling of the result file — the agent's idle-heartbeat file. */
-export function stagingProgressFile(workspaceRoot: string, id: string): string {
-  return path.join(stagingRoot(workspaceRoot, id), "progress");
 }
 
 export function stagingArtifactsDir(workspaceRoot: string, id: string): string {

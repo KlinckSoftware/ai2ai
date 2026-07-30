@@ -25,12 +25,10 @@ import {
 } from "./results";
 import {
   artifactsDir as artifactsPathFor,
-  progressFilePath as progressPathFor,
   resultFilePath as resultPathFor,
   stagingArtifactsDir,
   stagingBaseDir,
   stagingInputsDir,
-  stagingProgressFile,
   stagingResultFile,
 } from "./paths";
 import type { Task } from "./types";
@@ -41,7 +39,6 @@ interface ActiveReport {
   id: string;
   resultFile: string;
   artifactsFolder: string;
-  progressFile: string;
   staged: boolean;
   workspaceRoot?: string;
 }
@@ -50,6 +47,11 @@ let activeTask: Task | null = null;
 let activeReport: ActiveReport | null = null;
 let pollTimer: NodeJS.Timeout | undefined;
 let processing = false;
+
+// Last time any file changed in the workspace (agent activity heartbeat).
+// Bumped by the FileSystemWatcher in startWatcher; read by checkActiveTimeout so
+// a long-but-active run never times out. 0 until the first change is seen.
+let lastWorkspaceActivity = 0;
 
 // Tracks the result file seen for the active task across poll ticks so we only
 // complete once its size/mtime have settled (the agent finished writing).
@@ -85,7 +87,6 @@ function reportTargetsFor(root: string, task: Task): ReportTargets | undefined {
       id: task.id,
       resultFile: stagingResultFile(wsRoot, task.id),
       artifactsFolder: stagingArtifactsDir(wsRoot, task.id),
-      progressFile: stagingProgressFile(wsRoot, task.id),
       staged: true,
       workspaceRoot: wsRoot,
     };
@@ -94,7 +95,6 @@ function reportTargetsFor(root: string, task: Task): ReportTargets | undefined {
       id: task.id,
       resultFile: resultPathFor(root, task.id),
       artifactsFolder: artifactsPathFor(root, task.id),
-      progressFile: progressPathFor(root, task.id),
       staged: false,
     };
   }
@@ -102,7 +102,6 @@ function reportTargetsFor(root: string, task: Task): ReportTargets | undefined {
   return {
     resultFile: activeReport.resultFile,
     artifactsFolder: activeReport.artifactsFolder,
-    progressFile: activeReport.progressFile,
   };
 }
 
@@ -163,6 +162,19 @@ export function startWatcher(context: vscode.ExtensionContext): void {
 
   const config = vscode.workspace.getConfiguration("ai2ai");
   const interval = config.get<number>("pollIntervalMs", 2000);
+
+  // Liveness heartbeat: any file the agent touches in the workspace bumps this
+  // timestamp, so the idle timeout measures silence against the agent's REAL
+  // work (code edits, generated files) — no cooperation or progress-file needed.
+  // VSCode's watcher already excludes node_modules/.git via files.watcherExclude.
+  const fsWatcher = vscode.workspace.createFileSystemWatcher("**/*");
+  const bump = (): void => {
+    lastWorkspaceActivity = Date.now();
+  };
+  fsWatcher.onDidChange(bump);
+  fsWatcher.onDidCreate(bump);
+  fsWatcher.onDidDelete(bump);
+  context.subscriptions.push(fsWatcher);
 
   pollTimer = setInterval(() => {
     void poll();
@@ -567,9 +579,9 @@ async function latestMtime(p: string): Promise<number | undefined> {
  * Fail the active task if the agent has been IDLE past ai2ai.taskTimeoutMs —
  * covers a stalled agent or a closed IDE that would otherwise leave the task
  * stuck in running/ forever. Idle is measured from the most recent of: the
- * claim timestamp, the progress-file heartbeat, artifact writes, or the result
- * file — so a long-but-active agent run survives as long as it keeps writing
- * to any of those, while a genuinely stalled one still fails.
+ * claim timestamp, any workspace file change (the agent's real work), artifact
+ * writes, or the result file — so a long-but-active agent run survives, while a
+ * genuinely stalled one still fails.
  */
 async function checkActiveTimeout(): Promise<void> {
   if (completing || !activeTask || !autoCompleteEnabled() || activeTask.mode !== "agent") {
@@ -591,14 +603,20 @@ async function checkActiveTimeout(): Promise<void> {
   const report = activeReport?.id === id ? activeReport : null;
   const resultFile = report?.resultFile ?? resultPathFor(root, id);
   const artifactsFolder = report?.artifactsFolder ?? artifactsPathFor(root, id);
-  const progressFile = report?.progressFile ?? progressPathFor(root, id);
 
-  const [progressMtime, artifactsMtime, resultMtime] = await Promise.all([
-    latestMtime(progressFile),
+  const [artifactsMtime, resultMtime] = await Promise.all([
     latestMtime(artifactsFolder),
     latestMtime(resultFile),
   ]);
-  const lastActivity = Math.max(claimedAt, progressMtime ?? 0, artifactsMtime ?? 0, resultMtime ?? 0);
+  // Liveness = the most recent of: claim time, any workspace file change (the
+  // agent's real work, via the FileSystemWatcher), artifact writes, or the
+  // result file. So an actively-working agent never trips the idle timeout.
+  const lastActivity = Math.max(
+    claimedAt,
+    lastWorkspaceActivity,
+    artifactsMtime ?? 0,
+    resultMtime ?? 0
+  );
 
   const idleMs = Date.now() - lastActivity;
   if (idleMs < timeoutMs) {
@@ -616,7 +634,7 @@ async function checkActiveTimeout(): Promise<void> {
       task,
       "Task timed out",
       true,
-      `No agent activity for ${idleSeconds}s (timeout ${timeoutSeconds}s): no progress-file, artifact, or result writes. The agent likely stalled or the run was abandoned. Re-dispatch if needed.`,
+      `No agent activity for ${idleSeconds}s (timeout ${timeoutSeconds}s): no workspace file changes, artifact, or result writes. The agent likely stalled or the run was abandoned. Re-dispatch if needed.`,
       artifacts
     );
 
