@@ -114,7 +114,7 @@ export interface ParsedResult {
 }
 
 /** Directive appended to agent-mode prompts so the agent reports back on disk. */
-export function resultDirective(resultFile: string, artifactsFolder: string, progressFile: string): string {
+export function resultDirective(resultFile: string, artifactsFolder: string): string {
   return [
     "",
     "---",
@@ -124,7 +124,6 @@ export function resultDirective(resultFile: string, artifactsFolder: string, pro
     "   - Plain text or markdown only. If you saved artifacts, list their filenames.",
     "   - If you could NOT complete the task, make the first line `FAILED: <reason>`.",
     "Write the summary file LAST — it signals completion, so do not write it until everything else (including saving artifacts) is done.",
-    `3. After each major step, append a short line to this progress file (create it if needed) so the watchdog knows work continues: ${progressFile}`,
   ].join("\n");
 }
 

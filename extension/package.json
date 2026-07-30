@@ -2,7 +2,7 @@
   "name": "ai2ai",
   "displayName": "AI2AI Bridge",
   "description": "Receive coding tasks from Claude and inject them into Cursor or Antigravity agent chat",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "publisher": "klincksoftware",
   "license": "Apache-2.0",
   "repository": {
@@ -79,7 +79,7 @@
           "type": "number",
           "default": 600000,
           "minimum": 0,
-          "description": "Auto-fail a running task after this many milliseconds of agent INACTIVITY (no progress-file, artifact, or result writes since claim). 0 disables."
+          "description": "Auto-fail a running task after this many milliseconds of agent INACTIVITY (no workspace file changes, artifact, or result writes since claim). 0 disables."
         },
         "ai2ai.queueRoot": {
           "type": "string",

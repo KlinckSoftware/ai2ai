@@ -28,7 +28,6 @@ export interface InjectResult {
 export interface ReportTargets {
   resultFile: string;
   artifactsFolder: string;
-  progressFile: string;
 }
 
 function buildPromptBody(
@@ -62,7 +61,7 @@ function buildPromptBody(
   }
 
   if (report) {
-    parts.push(resultDirective(report.resultFile, report.artifactsFolder, report.progressFile));
+    parts.push(resultDirective(report.resultFile, report.artifactsFolder));
   }
 
   return parts.join("\n");
