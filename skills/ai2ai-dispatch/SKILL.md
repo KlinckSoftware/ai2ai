@@ -30,25 +30,30 @@ at a path like `C:\path\to\ai2ai`.
 
 ## Dispatch flow
 
-0. **Open the IDE on the current session's project folder first:**
+0. **(Optional, Antigravity) Pick the model first, if it needs changing:**
+   `set_model { target: "antigravity", model }` (e.g. `claude-opus-4.6`, `gemini-3.6-flash-high`).
+   Do this BEFORE step 1 — it force-closes Antigravity to write the setting, so `open_ide_workspace`
+   in step 1 then relaunches with the model applied. Skip it if the current model is already right
+   (it's per-conversation, set-once-then-inherited, not per dispatch). See "Selecting the model" below.
+1. **Open the IDE on the current session's project folder:**
    `open_ide_workspace { target, workspace: <the cwd / project root you are working in> }`.
    This makes the agent operate in the same repo you are, and makes its writes in-workspace so
    there is no out-of-workspace approval prompt. The tool checks the extension's window
    heartbeats first: if a live window is already open on that exact folder it returns
    `alreadyOpen: true` and launches nothing (dispatch immediately); otherwise it launches the
    IDE — wait a few seconds for the window before dispatching.
-1. `dispatch_task { target: "antigravity"|"cursor", prompt, mode: "agent", workspace }`
-   — pass the **same `workspace`** you opened in step 0. Always use `mode: "agent"` for hands-free
+2. `dispatch_task { target: "antigravity"|"cursor", prompt, mode: "agent", workspace }`
+   — pass the **same `workspace`** you opened in step 1. Always use `mode: "agent"` for hands-free
    (only agent mode has the file tools the completion protocol needs). Returns a `taskId`.
    To let the agent SEE local images (screenshots, mockups, photos), add
    `context: { images: ["<absolute path>", ...] }` — the bridge validates them, the extension
    copies them into the task's in-workspace staging `inputs/` folder, and the injected prompt
    references them as `@paths`, which the Antigravity agent's file viewer loads as actual pixels
    (empirically verified). Supported: png/jpg/jpeg/gif/webp.
-2. `wait_for_task { taskId, timeoutSeconds }` — blocks until done/failed. On a timeout it
+3. `wait_for_task { taskId, timeoutSeconds }` — blocks until done/failed. On a timeout it
    returns the current state; just call it again, do **not** re-dispatch (that double-queues).
-3. `get_task_result { taskId }` — read `result.summary` and `result.artifacts` (absolute paths).
-4. `read_task_artifact { taskId, path? }` — pull a generated file back; images return inline
+4. `get_task_result { taskId }` — read `result.summary` and `result.artifacts` (absolute paths).
+5. `read_task_artifact { taskId, path? }` — pull a generated file back; images return inline
    so you can view them. Omit `path` for the first artifact.
 
 ## How hands-free actually works (and its one requirement)
